@@ -279,7 +279,6 @@ public final class ViewHost: @unchecked Sendable {
 
         self.currentContentRoot = builtRoot
         self.currentPresentations = presentationNodes
-        self.revision += 1
 
         if geometryChanged && renderPassDepth < 2 {
             renderPassDepth += 1
@@ -288,13 +287,46 @@ public final class ViewHost: @unchecked Sendable {
         }
         self.isDirty = false
 
-        // Build SemanticTree & ref map
-        let tree = buildSemanticTree(root: builtRoot, presentations: presentationNodes)
-        self.currentSemanticTree = tree
+        // Build SemanticTree & DisplayList first, and only bump `revision` when visual or semantic output actually changed.
+        let prevTree = self.currentSemanticTree
+        let prevDL = self.currentDisplayList
 
-        // Build DisplayList
+        let tree = buildSemanticTree(root: builtRoot, presentations: presentationNodes)
         let dl = buildDisplayList(root: builtRoot, presentations: presentationNodes)
-        self.currentDisplayList = dl
+
+        let visuallyChanged: Bool
+        if let prevDL, let prevTree {
+            visuallyChanged = dl.commands != prevDL.commands
+                || dl.width != prevDL.width
+                || dl.height != prevDL.height
+                || dl.scale != prevDL.scale
+                || dl.colorScheme != prevDL.colorScheme
+                || dl.lastTap != prevDL.lastTap
+                || tree.root != prevTree.root
+        } else {
+            visuallyChanged = true
+        }
+
+        if visuallyChanged {
+            self.revision += 1
+        }
+        let syncedTree = SemanticTree(
+            device: tree.device,
+            colorScheme: tree.colorScheme,
+            revision: self.revision,
+            root: tree.root
+        )
+        let syncedDL = DisplayList(
+            width: dl.width,
+            height: dl.height,
+            scale: dl.scale,
+            colorScheme: dl.colorScheme,
+            revision: self.revision,
+            commands: dl.commands,
+            lastTap: dl.lastTap
+        )
+        self.currentSemanticTree = syncedTree
+        self.currentDisplayList = syncedDL
 
         // Reconcile lifecycles (.onAppear / .onDisappear / .task / .onChange)
         reconcileLifecycles(context: context)
@@ -305,7 +337,7 @@ public final class ViewHost: @unchecked Sendable {
             return render()
         }
 
-        return tree
+        return syncedTree
     }
 
     // MARK: - Queries
