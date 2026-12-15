@@ -454,9 +454,48 @@ public final class ViewHost: @unchecked Sendable {
                 }
             }
 
-            // Look up by @eN ref or accessibilityIdentifier
-            guard let node = resolveNode(refOrIdentifier: ref) else {
-                throw ViewHostError.targetNotFound(ref)
+            // Look up by @eN ref, accessibilityIdentifier, or unambiguous visible label
+            let resolvedRef = try resolveInteractiveRef(query: ref, textFieldsOnly: false)
+            if let navNode = refToNavBack[resolvedRef] {
+                if case .navigationStack(_, _, let canPop, let onPop, _, _) = navNode.kind, canPop {
+                    if let f = navNode.navBackButtonFrame {
+                        lastTap = TapIndicator(x: f.midX, y: f.midY, timestamp: now)
+                    }
+                    onPop?()
+                    render()
+                    return "Tapped back button"
+                }
+            }
+            if let alertEntry = refToAlertButton[resolvedRef] {
+                if case .alert(_, _, let buttons, let onDismiss) = alertEntry.alertNode.kind,
+                   alertEntry.index < buttons.count
+                {
+                    if alertEntry.index < alertEntry.alertNode.alertButtonFrames.count {
+                        let f = alertEntry.alertNode.alertButtonFrames[alertEntry.index]
+                        lastTap = TapIndicator(x: f.midX, y: f.midY, timestamp: now)
+                    }
+                    let btn = buttons[alertEntry.index]
+                    btn.action()
+                    onDismiss()
+                    render()
+                    return "Tapped alert button '\(btn.title)'"
+                }
+            }
+            if let tabEntry = refToTabButton[resolvedRef] {
+                if case .tabView(let tabs, _, let onSelect) = tabEntry.tabNode.kind,
+                   tabEntry.index < tabs.count
+                {
+                    if tabEntry.index < tabEntry.tabNode.tabItemFrames.count {
+                        let f = tabEntry.tabNode.tabItemFrames[tabEntry.index]
+                        lastTap = TapIndicator(x: f.midX, y: f.midY, timestamp: now)
+                    }
+                    onSelect(tabEntry.index)
+                    render()
+                    return "Selected tab '\(tabs[tabEntry.index].title)'"
+                }
+            }
+            guard let node = resolveNode(refOrIdentifier: resolvedRef) else {
+                throw ViewHostError.targetNotFound(missingTargetDescription(query: ref, textFieldsOnly: false))
             }
             if node.isDisabled {
                 throw ViewHostError.targetDisabled(ref)
@@ -502,8 +541,9 @@ public final class ViewHost: @unchecked Sendable {
 
         let target: RenderNode
         if let ref, !ref.isEmpty {
-            guard let found = resolveNode(refOrIdentifier: ref) else {
-                throw ViewHostError.targetNotFound(ref)
+            let resolvedRef = try resolveInteractiveRef(query: ref, textFieldsOnly: true)
+            guard let found = resolveNode(refOrIdentifier: resolvedRef) else {
+                throw ViewHostError.targetNotFound(missingTargetDescription(query: ref, textFieldsOnly: true))
             }
             if found.isDisabled {
                 throw ViewHostError.targetDisabled(ref)
@@ -514,11 +554,13 @@ public final class ViewHost: @unchecked Sendable {
         } else if let firstField = findFirstTextField() {
             target = firstField
         } else {
-            throw ViewHostError.targetNotFound("focused text field")
+            throw ViewHostError.targetNotFound(missingTargetDescription(query: "focused text field", textFieldsOnly: true))
         }
 
         guard case .textField(_, let currentText, _, _, _, let onUpdate, _) = target.kind else {
-            throw ViewHostError.targetNotFound("Node \(ref ?? target.path) is not a TextField")
+            throw ViewHostError.targetNotFound(
+                "Node \(ref ?? target.path) is not a TextField. \(availableElementsHint(textFieldsOnly: true))"
+            )
         }
 
         focusedPath = target.path
@@ -725,8 +767,16 @@ public final class ViewHost: @unchecked Sendable {
         case .logs(let sinceId):
             return .success(.logs(PikiLogStore.shared.entries(sinceId: sinceId)))
 
+        case .clearLogs:
+            PikiLogStore.shared.clear()
+            return .success(.ok(message: "Cleared logs"))
+
         case .network(let sinceId):
             return .success(.network(PikiNetworkStore.shared.entries(sinceId: sinceId)))
+
+        case .clearNetwork:
+            PikiNetworkStore.shared.clear()
+            return .success(.ok(message: "Cleared network log"))
 
         case .device(let action):
             return handleDeviceAction(action)
@@ -822,6 +872,87 @@ public final class ViewHost: @unchecked Sendable {
     }
 
     // MARK: - Private Hit Testing & Resolution
+
+    private func resolveInteractiveRef(query: String, textFieldsOnly: Bool) throws -> String {
+        if refToNavBack[query] != nil || refToAlertButton[query] != nil || refToTabButton[query] != nil {
+            return query
+        }
+        if resolveNode(refOrIdentifier: query) != nil {
+            return query
+        }
+        // Fallback: match interactive elements by visible label or placeholder (case-insensitive)
+        let candidates = collectInteractiveNodes(textFieldsOnly: textFieldsOnly)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let exactMatches = candidates.filter { node in
+            let lbl = node.label?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let ph = node.placeholder?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let id = node.identifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lbl == needle || ph == needle || id == needle
+        }
+        if exactMatches.count == 1 {
+            return exactMatches[0].ref
+        }
+        if exactMatches.count > 1 {
+            let formatted = exactMatches.prefix(8).map(formatSemanticHint).joined(separator: ", ")
+            throw ViewHostError.targetNotFound(
+                "'\(query)' matches \(exactMatches.count) elements; specify one by @ref: \(formatted)"
+            )
+        }
+        throw ViewHostError.targetNotFound(missingTargetDescription(query: query, textFieldsOnly: textFieldsOnly))
+    }
+
+    private func collectInteractiveNodes(textFieldsOnly: Bool) -> [SemanticNode] {
+        guard let tree = currentSemanticTree else { return [] }
+        var result: [SemanticNode] = []
+        func walk(_ node: SemanticNode) {
+            let isField = node.role == .textField || node.role == .secureField
+            if textFieldsOnly {
+                if isField { result.append(node) }
+            } else if node.isInteractive {
+                result.append(node)
+            }
+            for child in node.children {
+                walk(child)
+            }
+        }
+        // Respect topmost modal barrier if a sheet or alert is presented
+        if let topModal = tree.root.children.last(where: { $0.role == .sheet || $0.role == .alert }) {
+            walk(topModal)
+            if !result.isEmpty {
+                return result
+            }
+        }
+        walk(tree.root)
+        return result
+    }
+
+    private func formatSemanticHint(_ node: SemanticNode) -> String {
+        var parts = ["\(node.ref) [\(node.role.rawValue)]"]
+        if let label = node.label, !label.isEmpty {
+            parts.append("\"\(label)\"")
+        } else if let ph = node.placeholder, !ph.isEmpty {
+            parts.append("placeholder=\"\(ph)\"")
+        }
+        if let id = node.identifier, !id.isEmpty {
+            parts.append("id=\(id)")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private func availableElementsHint(textFieldsOnly: Bool) -> String {
+        let candidates = collectInteractiveNodes(textFieldsOnly: textFieldsOnly)
+        if candidates.isEmpty {
+            return textFieldsOnly ? "No text fields on current screen." : "No interactive elements on current screen."
+        }
+        let preview = candidates.prefix(12).map(formatSemanticHint).joined(separator: ", ")
+        let suffix = candidates.count > 12 ? ", ... (+\(candidates.count - 12) more; run `piki describe`)" : ""
+        let noun = textFieldsOnly ? "text fields" : "interactive elements"
+        return "Available \(noun): \(preview)\(suffix)"
+    }
+
+    private func missingTargetDescription(query: String, textFieldsOnly: Bool) -> String {
+        "\(query). \(availableElementsHint(textFieldsOnly: textFieldsOnly))"
+    }
 
     private func resolveNode(refOrIdentifier key: String) -> RenderNode? {
         if let direct = refToNode[key] {

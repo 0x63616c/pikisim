@@ -704,7 +704,9 @@ public enum ControlRequest: Codable, Sendable, Equatable {
     case swipe(fromX: Double, fromY: Double, toX: Double, toY: Double)
     case back
     case logs(sinceId: Int?)
+    case clearLogs
     case network(sinceId: Int?)
+    case clearNetwork
     case device(DeviceAction)
     case snapshotState
     case restoreState(StateSnapshot)

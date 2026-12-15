@@ -28,12 +28,23 @@ func printJSON<T: Encodable>(_ value: T) throws {
     }
 }
 
+private struct JSONErrorEnvelope: Codable {
+    let ok: Bool
+    let error: String
+}
+
 enum PikiCLI {
     static func run(arguments: [String]) -> Int32 {
+        let wantsJSON = arguments.contains("--json")
         do {
             try dispatch(arguments: arguments)
             return 0
         } catch {
+            if wantsJSON {
+                if let _ = try? printJSON(JSONErrorEnvelope(ok: false, error: error.localizedDescription)) {
+                    return 1
+                }
+            }
             printStderr("Error: \(error.localizedDescription)")
             return 1
         }
@@ -105,16 +116,18 @@ enum PikiCLI {
             print("""
             Usage: piki open [path] [options]
 
-            Compiles and runs a SwiftPM package or Xcode project (defaults to current directory).
+            Compiles and runs a SwiftPM package, Xcode project, or Swift file (defaults to '.').
+            If `--id <sim-id>` is already running, Piki cleanly replaces that instance.
 
             Options:
               --device, -d <id>    Simulated device (iphone-18-pro, iphone-17-pro, iphone-16-pro,
                                    iphone-16, iphone-se, iphone-duo-outside, iphone-duo-inside, ipad-pro-13)
               --id <sim-id>        Custom session ID (default: auto-generated sim-xxxxxx)
+              --dark | --light     Launch directly in dark or light appearance
               --headless           Run without starting the browser Web UI
               --background         Start detached in the background and print the session ID
               --watch              Rebuild and reload while preserving @State on file edits
-              --port, -p <port>    Web UI port (default: 7454)
+              --port, -p <port>    Web UI port (default: 7454; auto-selects free port if omitted)
               --env, -e KEY=VALUE  Pass environment variable to the app (repeatable)
               --target <name>      Xcode application target name
               --config <name>      Build configuration (default: Debug)
@@ -122,22 +135,55 @@ enum PikiCLI {
 
             Examples:
               piki open .
-              piki open ./MyApp.xcodeproj --device iphone-16-pro
-              piki open ./Examples/TodoApp --background --headless --id agent-1
+              piki open ./Examples/KansoApp --dark --background --headless --id agent-1
+              piki open ./MyApp.xcodeproj --device iphone-duo-inside
             """)
             return
         }
-        let path = parsed.positionals.first ?? "."
+        try parsed.validate(
+            allowedFlags: ["--headless", "--background", "--watch", "--json", "--dark", "--light"],
+            allowedOptions: ["--device", "--id", "--port", "--env", "--target", "--config"],
+            commandName: "open",
+            suggestions: [
+                "--bg": "Did you mean `--background`?",
+                "--no-ui": "Did you mean `--headless`?",
+                "--sim": "Use `--id <sim-id>` when opening a simulator (`--sim` targets an already-running one).",
+                "--sim-id": "Did you mean `--id`?",
+                "--session": "Did you mean `--id`?",
+                "--scheme": "Use `--target <name>` for the Xcode target or `--config <Debug|Release>`.",
+            ]
+        )
 
+        if parsed.hasFlag("--dark") && parsed.hasFlag("--light") {
+            throw CLIError.invalidUsage("Cannot combine `--dark` and `--light`.")
+        }
+        if parsed.hasFlag("--watch") && parsed.hasFlag("--background") {
+            throw CLIError.invalidUsage("Cannot combine `--watch` with `--background` (watch mode must run in foreground).")
+        }
+
+        if let explicitId = parsed.option("--id") {
+            let trimmed = explicitId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..") {
+                throw CLIError.invalidUsage("Invalid `--id` value '\(explicitId)'. Use letters, digits, hyphens, or underscores.")
+            }
+        }
+
+        let path = parsed.positionals.first ?? "."
         let deviceId = parsed.option("--device") ?? DeviceProfile.iPhone16Pro.id
-        let portStr = parsed.option("--port") ?? "7454"
-        guard let port = UInt16(portStr) else {
+        let explicitPortOpt = parsed.option("--port")
+        let portStr = explicitPortOpt ?? "7454"
+        guard let port = UInt16(portStr), port > 0 else {
             throw CLIError.invalidUsage("Invalid port number: '\(portStr)'")
         }
 
         var envVars: [String: String] = [:]
+        if parsed.hasFlag("--dark") {
+            envVars["PIKI_COLOR_SCHEME"] = "dark"
+        } else if parsed.hasFlag("--light") {
+            envVars["PIKI_COLOR_SCHEME"] = "light"
+        }
         for kv in parsed.allOptions("--env") {
-            guard let eq = kv.firstIndex(of: "=") else {
+            guard let eq = kv.firstIndex(of: "="), eq != kv.startIndex else {
                 throw CLIError.invalidUsage("Invalid --env format '\(kv)'. Expected KEY=VALUE.")
             }
             let k = String(kv[..<eq])
@@ -152,6 +198,7 @@ enum PikiCLI {
             headless: parsed.hasFlag("--headless"),
             watch: parsed.hasFlag("--watch"),
             port: port,
+            explicitPort: explicitPortOpt != nil,
             background: parsed.hasFlag("--background"),
             jsonOutput: parsed.hasFlag("--json"),
             targetName: parsed.option("--target"),
@@ -163,6 +210,16 @@ enum PikiCLI {
 
     private static func cmdList(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki list [--json]
+
+            Lists all currently running Piki simulator instances.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: [], commandName: "list")
+
         let registry = SimRegistry()
         let active = registry.listActive()
 
@@ -188,6 +245,16 @@ enum PikiCLI {
 
     private static func cmdDescribe(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki describe [--sim <id>] [--json]
+
+            Prints the compact semantic accessibility & layout tree with @e1..@eN refs.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim"], commandName: "describe")
+
         let response = try sendRPC(.describe, simId: parsed.option("--sim"))
         guard case .tree(let tree) = response.payload else {
             throw CLIError.rpcFailed("Unexpected response payload for describe")
@@ -201,19 +268,36 @@ enum PikiCLI {
 
     private static func cmdTap(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki tap <@ref | id | label | x y> [--sim <id>] [--json]
+
+            Taps a UI element by @eN ref, accessibility identifier, visible label, or screen coordinates.
+
+            Examples:
+              piki tap @e5
+              piki tap add-task-btn
+              piki tap "Sign in"
+              piki tap 200 420
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim", "--ref"], commandName: "tap")
+
         let req: ControlRequest
-        if parsed.positionals.count >= 2,
+        if parsed.positionals.count == 2,
            let x = Double(parsed.positionals[0]),
            let y = Double(parsed.positionals[1])
         {
             req = .tap(ref: nil, x: x, y: y)
         } else if let refOpt = parsed.option("--ref") {
             req = .tap(ref: refOpt, x: nil, y: nil)
-        } else if let first = parsed.positionals.first {
-            // Accepts both @e1 refs and accessibility identifiers (e.g. "increment-btn")
-            req = .tap(ref: first, x: nil, y: nil)
+        } else if !parsed.positionals.isEmpty {
+            // Accepts @e1 refs, accessibility identifiers, or multi-word visible labels
+            let target = parsed.positionals.joined(separator: " ")
+            req = .tap(ref: target, x: nil, y: nil)
         } else {
-            throw CLIError.invalidUsage("Usage: piki tap <@ref | id | x y> [--sim <id>]")
+            throw CLIError.invalidUsage("Usage: piki tap <@ref | id | label | x y> [--sim <id>]")
         }
 
         let response = try sendRPC(req, simId: parsed.option("--sim"))
@@ -222,6 +306,21 @@ enum PikiCLI {
 
     private static func cmdType(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki type [@ref] <text> [--ref <id|label>] [--clear] [--sim <id>] [--json]
+
+            Types text into the focused TextField/SecureField, or into a targeted field by @ref,
+            accessibility identifier, or placeholder/label.
+
+            Examples:
+              piki type @e10 "Ship Piki v1"
+              piki type --ref new-task-field "Buy coffee" --clear
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--clear", "--json"], allowedOptions: ["--sim", "--ref"], commandName: "type")
+
         var ref = parsed.option("--ref")
         var textParts = parsed.positionals
         if ref == nil, let first = textParts.first, first.hasPrefix("@") {
@@ -239,6 +338,16 @@ enum PikiCLI {
 
     private static func cmdKey(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki key <enter|backspace|escape|tab> [--sim <id>] [--json]
+
+            Sends a keyboard key event to the active simulator.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim"], commandName: "key")
+
         guard let keyName = parsed.positionals.first else {
             throw CLIError.invalidUsage("Usage: piki key <enter|backspace|escape|tab> [--sim <id>]")
         }
@@ -248,6 +357,16 @@ enum PikiCLI {
 
     private static func cmdScroll(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki scroll <up|down|left|right|dx dy> [amount] [--ref @e1] [--sim <id>] [--json]
+
+            Scrolls the active ScrollView/List by direction or explicit point delta.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim", "--ref"], commandName: "scroll")
+
         let ref = parsed.option("--ref")
         guard let first = parsed.positionals.first else {
             throw CLIError.invalidUsage("Usage: piki scroll <up|down|left|right|dx dy> [--ref @e1] [--sim <id>]")
@@ -282,26 +401,59 @@ enum PikiCLI {
 
     private static func cmdBack(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki back [--sim <id>] [--json]
+
+            Pops the active NavigationStack or dismisses the topmost sheet/alert.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim"], commandName: "back")
+
         let response = try sendRPC(.back, simId: parsed.option("--sim"))
         try printActionResponse(response, json: parsed.hasFlag("--json"), defaultMsg: "Navigated back")
     }
 
     private static func cmdScreenshot(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
-        guard let outPath = parsed.positionals.first else {
-            throw CLIError.invalidUsage("Usage: piki screenshot <output.png> [--sim <id>] [--scale <n>]")
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki screenshot [output.png] [--output <path>] [--scale <n>] [--sim <id>] [--json]
+
+            Renders and saves a Retina PNG screenshot via PikiRaster (works headlessly on Linux & macOS).
+            If no output path is specified, saves into the simulator's sandbox directory and prints the path.
+            """)
+            return
         }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim", "--scale", "--output"], commandName: "screenshot")
+
         let scale: Double?
         if let s = parsed.option("--scale") {
-            guard let val = Double(s), val > 0 else {
-                throw CLIError.invalidUsage("Invalid scale: '\(s)'")
+            guard let val = Double(s), val > 0, val <= 4 else {
+                throw CLIError.invalidUsage("Invalid scale: '\(s)'. Expected a number between 0 and 4 (e.g. 2 or 3).")
             }
             scale = val
         } else {
             scale = nil
         }
 
-        let response = try sendRPC(.screenshot(scale: scale), simId: parsed.option("--sim"))
+        let registry = SimRegistry()
+        let sim = try registry.resolve(explicitId: parsed.option("--sim"))
+
+        let rawOutPath: String
+        if let explicitOut = parsed.option("--output") ?? parsed.positionals.first {
+            rawOutPath = explicitOut
+        } else {
+            let ts = Int(Date().timeIntervalSince1970)
+            rawOutPath = (sim.sandboxDir as NSString).appendingPathComponent("screenshot-\(ts).png")
+        }
+
+        let client = UnixSocketClient(socketPath: sim.socketPath)
+        let response = try client.send(.screenshot(scale: scale))
+        guard response.ok else {
+            throw CLIError.rpcFailed(response.error ?? "Unknown error")
+        }
         guard case .screenshot(let pngBase64, let width, let height) = response.payload else {
             throw CLIError.rpcFailed("Unexpected response payload for screenshot")
         }
@@ -309,7 +461,7 @@ enum PikiCLI {
             throw CLIError.ioError("Failed to decode base64 PNG from simulator")
         }
 
-        let stdOut = BuildPathUtils.standardize(outPath)
+        let stdOut = BuildPathUtils.standardize(rawOutPath)
         let parentDir = (stdOut as NSString).deletingLastPathComponent
         if !parentDir.isEmpty {
             try FileManager.default.createDirectory(atPath: parentDir, withIntermediateDirectories: true)
@@ -331,7 +483,32 @@ enum PikiCLI {
 
     private static func cmdLogs(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
-        let sinceId = parsed.option("--since").flatMap(Int.init)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki logs [--since <id>] [--clear] [--sim <id>] [--json]
+
+            Prints captured OSLog / Logger entries from the running app, or clears the log buffer with `--clear`.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--clear", "--json"], allowedOptions: ["--sim", "--since"], commandName: "logs")
+
+        if parsed.hasFlag("--clear") {
+            let response = try sendRPC(.clearLogs, simId: parsed.option("--sim"))
+            try printActionResponse(response, json: parsed.hasFlag("--json"), defaultMsg: "Cleared logs")
+            return
+        }
+
+        let sinceId: Int?
+        if let rawSince = parsed.option("--since") {
+            guard let parsedSince = Int(rawSince) else {
+                throw CLIError.invalidUsage("Invalid `--since` ID: '\(rawSince)'. Expected an integer.")
+            }
+            sinceId = parsedSince
+        } else {
+            sinceId = nil
+        }
+
         let response = try sendRPC(.logs(sinceId: sinceId), simId: parsed.option("--sim"))
         guard case .logs(let entries) = response.payload else {
             throw CLIError.rpcFailed("Unexpected response payload for logs")
@@ -351,7 +528,32 @@ enum PikiCLI {
 
     private static func cmdNetwork(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
-        let sinceId = parsed.option("--since").flatMap(Int.init)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki network [--since <id>] [--clear] [--sim <id>] [--json]
+
+            Prints captured URLSession HTTP requests, or clears the network log with `--clear`.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--clear", "--json"], allowedOptions: ["--sim", "--since"], commandName: "network")
+
+        if parsed.hasFlag("--clear") {
+            let response = try sendRPC(.clearNetwork, simId: parsed.option("--sim"))
+            try printActionResponse(response, json: parsed.hasFlag("--json"), defaultMsg: "Cleared network log")
+            return
+        }
+
+        let sinceId: Int?
+        if let rawSince = parsed.option("--since") {
+            guard let parsedSince = Int(rawSince) else {
+                throw CLIError.invalidUsage("Invalid `--since` ID: '\(rawSince)'. Expected an integer.")
+            }
+            sinceId = parsedSince
+        } else {
+            sinceId = nil
+        }
+
         let response = try sendRPC(.network(sinceId: sinceId), simId: parsed.option("--sim"))
         guard case .network(let entries) = response.payload else {
             throw CLIError.rpcFailed("Unexpected response payload for network")
@@ -381,6 +583,7 @@ enum PikiCLI {
 
             Actions:
               state                Show current device state
+              presets              List all available device presets (no running sim required)
               offline | online     Toggle simulated airplane / offline mode
               dark | light         Switch system light or dark appearance
               portrait | landscape Set device orientation
@@ -394,10 +597,25 @@ enum PikiCLI {
             """)
             return
         }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim"], commandName: "device")
+
         guard let sub = parsed.positionals.first?.lowercased() else {
             throw CLIError.invalidUsage(
-                "Usage: piki device <state|offline|online|dark|light|portrait|landscape|rotate|fold|unfold|preset <id>|photo <path>|push <title> <body>> [--sim <id>]"
+                "Usage: piki device <state|presets|offline|online|dark|light|portrait|landscape|rotate|fold|unfold|preset <id>|photo <path>|push <title> <body>> [--sim <id>]"
             )
+        }
+
+        if sub == "presets" || sub == "list" {
+            if parsed.hasFlag("--json") {
+                try printJSON(DeviceProfile.allPresets)
+            } else {
+                for p in DeviceProfile.allPresets {
+                    let idCol = p.id.padding(toLength: 20, withPad: " ", startingAt: 0)
+                    let nameCol = p.name.padding(toLength: 22, withPad: " ", startingAt: 0)
+                    print("\(idCol) \(nameCol) \(Int(p.width))x\(Int(p.height)) @\(Int(p.scale))x")
+                }
+            }
+            return
         }
 
         let simId = parsed.option("--sim")
@@ -439,6 +657,9 @@ enum PikiCLI {
                 throw CLIError.invalidUsage("Usage: piki device photo <path>")
             }
             let photoPath = BuildPathUtils.standardize(parsed.positionals[1])
+            guard FileManager.default.fileExists(atPath: photoPath) else {
+                throw CLIError.invalidUsage("Photo file does not exist: \(photoPath)")
+            }
             action = .injectPhoto(photoPath)
         case "push":
             guard parsed.positionals.count >= 3 else {
@@ -448,7 +669,7 @@ enum PikiCLI {
             let body = parsed.positionals.dropFirst(2).joined(separator: " ")
             action = .sendPush(title: title, body: body, userInfo: [:])
         default:
-            throw CLIError.invalidUsage("Unknown device action '\(sub)'")
+            throw CLIError.invalidUsage("Unknown device action '\(sub)'. Run `piki device --help` for valid actions.")
         }
 
         let response = try sendRPC(.device(action), simId: simId)
@@ -478,6 +699,8 @@ enum PikiCLI {
             """)
             return
         }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: [], commandName: "compat")
+
         let path = parsed.positionals.first ?? "."
         let report = try CompatAnalyzer().analyze(path: path)
         if parsed.hasFlag("--json") {
@@ -510,6 +733,12 @@ enum PikiCLI {
             """)
             return
         }
+        try parsed.validate(
+            allowedFlags: ["--fail-fast", "--rebuild-sdk", "--json"],
+            allowedOptions: ["--package", "--filter", "--scratch"],
+            commandName: "test"
+        )
+
         let path = parsed.positionals.first ?? "."
         let options = PikiTestOptions(
             packageFilter: parsed.option("--package"),
@@ -532,18 +761,46 @@ enum PikiCLI {
 
     private static func cmdWait(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki wait [ready|text] [--text <str>] [--ref <id>] [--timeout <sec>] [--sim <id>] [--json]
+
+            Polls until the simulator responds or until a matching label / element ref appears.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--json"], allowedOptions: ["--sim", "--text", "--ref", "--timeout"], commandName: "wait")
+
         let simId = parsed.option("--sim")
-        let timeoutSec = Double(parsed.option("--timeout") ?? "10") ?? 10.0
+        let timeoutSec: Double
+        if let rawTimeout = parsed.option("--timeout") {
+            guard let t = Double(rawTimeout), t > 0 else {
+                throw CLIError.invalidUsage("Invalid `--timeout` value '\(rawTimeout)'. Expected a positive number of seconds.")
+            }
+            timeoutSec = t
+        } else {
+            timeoutSec = 10.0
+        }
+
         let wantText = parsed.option("--text") ?? parsed.positionals.first(where: { $0 != "ready" })
         let wantRef = parsed.option("--ref")
         let deadline = Date().addingTimeInterval(timeoutSec)
+
+        struct WaitResult: Codable {
+            let ok: Bool
+            let revision: Int
+        }
 
         while Date() < deadline {
             if let response = try? sendRPC(.describe, simId: simId),
                case .tree(let tree) = response.payload
             {
                 if wantText == nil && wantRef == nil {
-                    print("Ready (rev=\(tree.revision))")
+                    if parsed.hasFlag("--json") {
+                        try printJSON(WaitResult(ok: true, revision: tree.revision))
+                    } else {
+                        print("Ready (rev=\(tree.revision))")
+                    }
                     return
                 }
                 let compact = tree.formatCompact()
@@ -555,7 +812,11 @@ enum PikiCLI {
                     matched = false
                 }
                 if matched {
-                    print("Matched (rev=\(tree.revision))")
+                    if parsed.hasFlag("--json") {
+                        try printJSON(WaitResult(ok: true, revision: tree.revision))
+                    } else {
+                        print("Matched (rev=\(tree.revision))")
+                    }
                     return
                 }
             }
@@ -566,13 +827,29 @@ enum PikiCLI {
 
     private static func cmdUI(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
-        let portStr = parsed.option("--port") ?? "7454"
-        guard let port = UInt16(portStr) else {
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki ui [--port <port>] [--sim <id>] [--no-open]
+
+            Starts the localhost multi-simulator browser dashboard for all active simulators.
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--no-open"], allowedOptions: ["--port", "--sim"], commandName: "ui")
+
+        let explicitPortOpt = parsed.option("--port")
+        let portStr = explicitPortOpt ?? "7454"
+        guard let port = UInt16(portStr), port > 0 else {
             throw CLIError.invalidUsage("Invalid port number: '\(portStr)'")
         }
         let registry = SimRegistry()
-        let server = PikiViewerServer(port: port, registry: registry, focusedSimId: parsed.option("--sim"))
-        try server.start()
+        let launcher = SimLauncher(registry: registry)
+        let server = try launcher.startViewerServer(
+            preferredPort: port,
+            allowFallback: explicitPortOpt == nil,
+            registry: registry,
+            focusedSimId: parsed.option("--sim")
+        )
 
         let active = registry.listActive()
         print("Piki Viewer running at \(server.urlString) (\(active.count) active simulator(s))")
@@ -597,6 +874,16 @@ enum PikiCLI {
 
     private static func cmdClose(_ rawArgs: [String]) throws {
         let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage: piki close [sim-id] [--sim <id> | --all] [--json]
+
+            Gracefully shuts down one simulator (or all active simulators with `--all`).
+            """)
+            return
+        }
+        try parsed.validate(allowedFlags: ["--all", "--json"], allowedOptions: ["--sim"], commandName: "close")
+
         let registry = SimRegistry()
         let launcher = SimLauncher(registry: registry)
 
@@ -662,29 +949,29 @@ enum PikiCLI {
           piki <command> [arguments] [options]
 
         COMMANDS:
-          open <path>          Compile and run a SwiftPM or Xcode iOS app
-                               Options: --device <id>, --id <sim-id>, --headless,
+          open [path]          Compile and run a SwiftPM or Xcode iOS app (default: '.')
+                               Options: --device <id>, --id <sim-id>, --dark | --light, --headless,
                                         --watch, --port <port>, --env K=V,
                                         --background, --target <name>, --config <cfg>, --json
           list                 List all running simulators [--json]
           describe             Print semantic accessibility tree [--sim <id>] [--json]
-          tap <@ref | x y>     Tap an element ref or screen coordinate [--sim <id>]
-          type [@ref] <text>   Type text into focused or referenced field [--clear] [--sim <id>]
+          tap <target|x y>     Tap by @ref, accessibility ID, visible label, or coordinates [--sim <id>]
+          type [@ref] <text>   Type text into focused or targeted field [--clear] [--sim <id>]
           key <name>           Send key (enter|backspace|escape|tab) [--sim <id>]
           scroll <dir|dx dy>   Scroll up|down|left|right or by delta [--ref @e1] [--sim <id>]
           back                 Navigate back / dismiss sheet [--sim <id>]
-          screenshot <out.png> Render and save Retina PNG screenshot [--sim <id>] [--scale <n>]
-          logs                 Print captured OSLog entries [--sim <id>] [--since <id>] [--json]
-          network              Print captured HTTP requests [--sim <id>] [--since <id>] [--json]
-          device <action>      Control device: state | offline | online | dark | light |
+          screenshot [out.png] Render and save Retina PNG screenshot [-o <path>] [--scale <n>] [--sim <id>]
+          logs                 Print or clear captured OSLog entries [--since <id>] [--clear] [--sim <id>] [--json]
+          network              Print or clear captured HTTP requests [--since <id>] [--clear] [--sim <id>] [--json]
+          device <action>      Control device: state | presets | offline | online | dark | light |
                                portrait | landscape | rotate | fold | unfold |
                                preset <id> | photo <path> | push <title> <body>
-          compat <path>        Analyze Xcode / SwiftPM project compatibility [--json]
-          test <path>          Run Swift Testing / XCTest suites on Linux/macOS [--package <name>] [--filter <pat>]
+          compat [path]        Analyze Xcode / SwiftPM project compatibility [--json]
+          test [path]          Run Swift Testing / XCTest suites on Linux/macOS [--package <name>] [--filter <pat>]
           wait [ready|text]    Wait until sim is ready or text/ref appears [--text <str>] [--ref <id>] [--timeout <sec>]
-          ui                   Start Web UI viewer for all active sims [--port <port>]
-          close                Stop a simulator [--sim <id> | --all]
-          help                 Show this help message
+          ui                   Start Web UI viewer for all active sims [--port <port>] [--no-open]
+          close [id]           Stop a simulator [--sim <id> | --all]
+          help                 Show this help message (run `piki <command> --help` for details)
           --version            Show piki version
         """)
     }

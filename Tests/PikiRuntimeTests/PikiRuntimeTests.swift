@@ -626,6 +626,45 @@ final class PikiRuntimeTests: XCTestCase {
         XCTAssertEqual(host.displayList().height, 678)
     }
 
+    func testLabelTargetingErrorHintsAndLogClear() throws {
+        struct LabelTapCounter: View {
+            @State private var count = 0
+            var body: some View {
+                VStack {
+                    Text("Tapped \(count) times")
+                    Button("Increment") { count += 1 }
+                        .accessibilityIdentifier("inc-btn")
+                }
+            }
+        }
+        let host = pikiMakeViewHost { LabelTapCounter() }
+        _ = host.describe()
+
+        // Tap by visible label (case-insensitive)
+        try host.tap(ref: "increment")
+        XCTAssertTrue(host.describe().formatCompact().contains("Tapped 1 times"))
+
+        // Missing target includes available interactive elements hint
+        XCTAssertThrowsError(try host.tap(ref: "@e999")) { err in
+            let msg = err.localizedDescription
+            XCTAssertTrue(msg.contains("Available interactive elements:"), msg)
+            XCTAssertTrue(msg.contains("Increment"), msg)
+        }
+
+        // Clear logs and network entries via RPC
+        PikiLogStore.shared.append(subsystem: "test", category: "cli", level: "info", message: "hello")
+        XCTAssertFalse(PikiLogStore.shared.entries().isEmpty)
+        let clearLogsResp = host.handle(.clearLogs)
+        XCTAssertTrue(clearLogsResp.ok)
+        XCTAssertTrue(PikiLogStore.shared.entries().isEmpty)
+
+        PikiNetworkStore.shared.record(method: "GET", url: "https://example.com", statusCode: 200, durationMs: 5)
+        XCTAssertFalse(PikiNetworkStore.shared.entries().isEmpty)
+        let clearNetResp = host.handle(.clearNetwork)
+        XCTAssertTrue(clearNetResp.ok)
+        XCTAssertTrue(PikiNetworkStore.shared.entries().isEmpty)
+    }
+
     // MARK: - Helpers
 
     private func findNode(identifier: String, in tree: SemanticTree) -> SemanticNode? {

@@ -429,6 +429,15 @@ a {
   border-color: var(--border-strong);
 }
 
+[hidden] {
+  display: none !important;
+}
+
+[data-theme="dark"] #iconMoon,
+[data-theme="light"] #iconSun {
+  display: none;
+}
+
 /* ==========================================================================
    Main Workspace & Stage
    ========================================================================== */

@@ -21,8 +21,13 @@ if [ ! -x "$PIKI_BIN" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR" "$PIKI_HOME"
-cp -f "$PIKI_BIN" "$INSTALL_DIR/piki"
+# Remove existing binary first so macOS Apple Silicon doesn't reuse a stale code-signature cache on the old inode
+rm -f "$INSTALL_DIR/piki"
+cp "$PIKI_BIN" "$INSTALL_DIR/piki"
 chmod +x "$INSTALL_DIR/piki"
+if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
+  codesign --force --sign - "$INSTALL_DIR/piki" >/dev/null 2>&1 || true
+fi
 
 # Copy SwiftPM resource bundle(s) beside the binary so `Bundle.module` works from any cwd
 for bundle in "$BIN_PATH"/*.bundle "$BIN_PATH"/*.resources; do
@@ -35,6 +40,12 @@ done
 
 # Record SDK source root so `piki` works from any project directory
 printf '%s\n' "$REPO_ROOT" > "$PIKI_HOME/piki-root"
+
+# Install Agent Skill automatically if ~/.agents/skills exists
+if [ -d "$HOME/.agents/skills" ] && [ -f "$REPO_ROOT/skills/piki/SKILL.md" ]; then
+  ln -sfn "$REPO_ROOT/skills/piki" "$HOME/.agents/skills/piki"
+  echo "==> Linked Agent Skill to $HOME/.agents/skills/piki"
+fi
 
 echo "==> Installed piki to $INSTALL_DIR/piki"
 echo "==> Recorded Piki SDK root: $REPO_ROOT"

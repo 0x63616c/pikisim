@@ -101,20 +101,20 @@ This builds a release `piki` binary, installs it to `~/.local/bin/piki`, copies 
 
 ```bash
 # Open any bundled example, SwiftPM app, .xcodeproj, or single .swift file
-piki open Examples/KansoApp --env PIKI_COLOR_SCHEME=dark
+piki open Examples/KansoApp --dark
 
 # Open an Xcode project in background for an AI agent, passing launch env vars
-piki open path/to/MyApp.xcodeproj --background --env MY_START_SCREEN=welcome
+piki open path/to/MyApp.xcodeproj --id agent-1 --background --headless --dark --env MY_START_SCREEN=welcome
 
 # Inspect the live accessibility & layout tree
 piki describe
 
-# Interact using @ref handles, accessibility IDs, or x y coordinates
-piki tap @e5
+# Interact using @ref handles, accessibility IDs, visible labels, or x y coordinates
+piki tap "Sign in"
 piki type @e3 "Ship Piki v1"
 piki key enter
 
-# Capture a crisp Retina PNG screenshot (works headlessly on Linux!)
+# Capture a crisp Retina PNG screenshot (path optional; works headlessly on Linux!)
 piki screenshot screen.png
 
 # Switch devices, rotate, or fold/unfold iPhone Duo live
@@ -122,7 +122,7 @@ piki device unfold
 piki device rotate
 piki device offline
 
-# Inspect live OSLog output and HTTP traffic
+# Inspect or clear live OSLog output and HTTP traffic
 piki logs
 piki network
 
@@ -131,6 +131,15 @@ piki ui
 
 # Clean up
 piki close --all
+```
+
+### Use with AI Coding Agents
+
+Piki ships with an Agent Skill at [skills/piki/SKILL.md](skills/piki/SKILL.md) so AI coding agents (Antigravity, Claude Code, Codex, Cursor, etc.) automatically use `piki` for fast iOS testing and visual verification instead of booting Xcode Simulators:
+
+```bash
+# Automatically linked by ./scripts/install.sh if ~/.agents/skills exists, or link manually:
+ln -sfn "$PWD/skills/piki" ~/.agents/skills/piki
 ```
 
 ### Run iOS Swift Testing & XCTest suites on Linux CI
@@ -169,7 +178,7 @@ When a single simulator is running, `--sim` is optional. For parallel agents, pa
 
 | Command | Description |
 |---|---|
-| `piki open [path]` | Compile & boot an `.xcodeproj`, SwiftPM package, or `.swift` file (defaults to `.`). Supports `--device`, `--env KEY=VAL`, `--watch`, `--headless`, `--background`, `--id`, `--port`, `--target`, `--config`. |
+| `piki open [path]` | Compile & boot an `.xcodeproj`, SwiftPM package, or `.swift` file (defaults to `.`). Supports `--device`, `--dark` / `--light`, `--env KEY=VAL`, `--watch`, `--headless`, `--background`, `--id`, `--port`, `--target`, `--config`. |
 | `piki ui [--port 4242]` | Launch the multi-simulator browser dashboard for all running sims. |
 | `piki list` | List all active simulator instances (`ID`, `PID`, `APP`, `DEVICE`, `PROJECT`). |
 | `piki close [--sim <id> \| --all]` | Gracefully shut down one or all simulators. |
@@ -179,7 +188,7 @@ When a single simulator is running, `--sim` is optional. For parallel agents, pa
 | Command | Description |
 |---|---|
 | `piki describe` | Print the compact semantic tree with `@e1`…`@eN` interactive refs and frames. |
-| `piki tap <@ref \| id \| x y>` | Tap a view by ref, accessibility identifier, or point coordinates. |
+| `piki tap <@ref \| id \| label \| x y>` | Tap a view by ref, accessibility identifier, visible label, or point coordinates. |
 | `piki type [@ref] <text> [--clear]` | Type text into the focused or targeted `TextField` / `SecureField`. |
 | `piki key <enter\|backspace\|escape\|tab>` | Send a keyboard key event. |
 | `piki scroll <up\|down\|left\|right\|dx dy>` | Scroll a `ScrollView` / `List` (optionally targeted via `--ref`). |
@@ -192,6 +201,7 @@ When a single simulator is running, `--sim` is optional. For parallel agents, pa
 | Command | Description |
 |---|---|
 | `piki device state` | Inspect current device preset, orientation, appearance, and offline state. |
+| `piki device presets` | List all available device presets and dimensions (no running sim required). |
 | `piki device preset <id>` | Switch between `iphone-18-pro`, `iphone-17-pro`, `iphone-16-pro`, `iphone-16`, `iphone-se`, `iphone-duo-outside`, `iphone-duo-inside`, `ipad-pro-13`. |
 | `piki device portrait \| landscape \| rotate` | Change or toggle device orientation live. |
 | `piki device fold \| unfold` | Switch instantly between **iPhone Duo Outside** (`466×678pt`) and **Inside** (`951×669pt`). |

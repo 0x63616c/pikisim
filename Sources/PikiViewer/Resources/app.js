@@ -66,8 +66,17 @@
     state.theme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
     localStorage.setItem('piki-theme', state.theme);
-    $iconSun.hidden = state.theme !== 'dark';
-    $iconMoon.hidden = state.theme !== 'light';
+    const showSun = state.theme === 'dark';
+    $iconSun.toggleAttribute('hidden', !showSun);
+    $iconMoon.toggleAttribute('hidden', showSun);
+    $btnThemeToggle.setAttribute(
+      'title',
+      showSun ? 'Switch to Light theme' : 'Switch to Dark theme'
+    );
+    $btnThemeToggle.setAttribute(
+      'aria-label',
+      showSun ? 'Switch to Light theme' : 'Switch to Dark theme'
+    );
   }
   applyTheme(state.theme);
   if (state.viewMode === 'all') {

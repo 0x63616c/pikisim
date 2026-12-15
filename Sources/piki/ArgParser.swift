@@ -16,6 +16,64 @@ struct ParsedArgs: Sendable {
     func allOptions(_ name: String) -> [String] {
         options[name] ?? []
     }
+
+    func validate(
+        allowedFlags: Set<String>,
+        allowedOptions: Set<String>,
+        commandName: String,
+        suggestions: [String: String] = [:]
+    ) throws {
+        let validFlags = allowedFlags.union(["--help"])
+        for flag in flags.sorted() where !validFlags.contains(flag) {
+            if let hint = suggestions[flag] {
+                throw CLIError.invalidUsage("Unknown flag '\(flag)' for `piki \(commandName)`. \(hint)")
+            }
+            if let closest = Self.closestMatch(for: flag, in: validFlags.union(allowedOptions)) {
+                throw CLIError.invalidUsage("Unknown flag '\(flag)' for `piki \(commandName)`. Did you mean '\(closest)'? Run `piki \(commandName) --help`.")
+            }
+            throw CLIError.invalidUsage("Unknown flag '\(flag)' for `piki \(commandName)`. Run `piki \(commandName) --help` for valid options.")
+        }
+        for opt in options.keys.sorted() where !allowedOptions.contains(opt) {
+            if let hint = suggestions[opt] {
+                throw CLIError.invalidUsage("Unknown option '\(opt)' for `piki \(commandName)`. \(hint)")
+            }
+            if let closest = Self.closestMatch(for: opt, in: allowedOptions.union(validFlags)) {
+                throw CLIError.invalidUsage("Unknown option '\(opt)' for `piki \(commandName)`. Did you mean '\(closest)'? Run `piki \(commandName) --help`.")
+            }
+            throw CLIError.invalidUsage("Unknown option '\(opt)' for `piki \(commandName)`. Run `piki \(commandName) --help` for valid options.")
+        }
+    }
+
+    private static func closestMatch(for target: String, in candidates: Set<String>) -> String? {
+        var best: (String, Int)?
+        for candidate in candidates.sorted() {
+            let d = levenshtein(target, candidate)
+            if d <= 3 {
+                if best == nil || d < best!.1 {
+                    best = (candidate, d)
+                }
+            }
+        }
+        return best?.0
+    }
+
+    private static func levenshtein(_ a: String, _ b: String) -> Int {
+        let s = Array(a)
+        let t = Array(b)
+        if s.isEmpty { return t.count }
+        if t.isEmpty { return s.count }
+        var prev = Array(0...t.count)
+        var curr = Array(repeating: 0, count: t.count + 1)
+        for i in 1...s.count {
+            curr[0] = i
+            for j in 1...t.count {
+                let cost = s[i - 1] == t[j - 1] ? 0 : 1
+                curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            }
+            prev = curr
+        }
+        return prev[t.count]
+    }
 }
 
 enum CLIError: Error, LocalizedError, Sendable {
@@ -54,6 +112,7 @@ enum ArgParser {
         "--text",
         "--timeout",
         "--cache",
+        "--output", "-o",
     ]
 
     static func parse(_ args: [String], extraValueOptions: Set<String> = []) throws -> ParsedArgs {
@@ -121,6 +180,7 @@ enum ArgParser {
         case "-s": return "--sim"
         case "-p": return "--port"
         case "-e": return "--env"
+        case "-o": return "--output"
         case "-h": return "--help"
         case "-v": return "--version"
         default: return opt

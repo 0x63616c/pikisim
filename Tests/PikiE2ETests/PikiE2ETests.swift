@@ -124,7 +124,76 @@ final class PikiE2ETests: XCTestCase {
         let todoDesc = try runPiki(["describe", "--sim", "e2e-todo"])
         XCTAssertTrue(todoDesc.stdout.contains("Parallel sim works"), todoDesc.stdout)
 
-        // 3. Close all and verify zero leaked sims
+        // 3. CLI guardrails: unknown flag rejection, --json error, subcommand --help,
+        //    device presets, --dark, duplicate --id replacement, label tap, default screenshot path, logs --clear
+        let badFlag = try runPiki(["open", "Examples/CounterApp", "--bg"])
+        XCTAssertNotEqual(badFlag.exitCode, 0)
+        XCTAssertTrue(badFlag.stderr.contains("--background"), badFlag.stderr)
+
+        let badFlagJSON = try runPiki(["open", "Examples/CounterApp", "--bg", "--json"])
+        XCTAssertNotEqual(badFlagJSON.exitCode, 0)
+        let errObj = try JSONSerialization.jsonObject(with: Data(badFlagJSON.stdout.utf8)) as? [String: Any]
+        XCTAssertEqual(errObj?["ok"] as? Bool, false)
+        XCTAssertNotNil(errObj?["error"] as? String)
+
+        for cmd in ["tap", "screenshot", "logs", "close"] {
+            let helpRes = try runPiki([cmd, "--help"])
+            XCTAssertEqual(helpRes.exitCode, 0, "\(cmd) --help failed: \(helpRes.stderr)")
+            XCTAssertTrue(helpRes.stdout.contains("Usage: piki \(cmd)"), helpRes.stdout)
+        }
+
+        let presetsRes = try runPiki(["device", "presets"])
+        XCTAssertEqual(presetsRes.exitCode, 0, presetsRes.stderr)
+        XCTAssertTrue(presetsRes.stdout.contains("iphone-duo-inside"), presetsRes.stdout)
+
+        let conflictRes = try runPiki(["open", "Examples/CounterApp", "--watch", "--background"])
+        XCTAssertNotEqual(conflictRes.exitCode, 0)
+
+        // Open in dark mode and replace same --id cleanly
+        let darkOpen1 = try runPiki(["open", "Examples/CounterApp", "--dark", "--background", "--headless", "--id", "e2e-guard", "--json"])
+        XCTAssertEqual(darkOpen1.exitCode, 0, darkOpen1.stderr)
+        let firstPid = (try JSONSerialization.jsonObject(with: Data(darkOpen1.stdout.utf8)) as? [String: Any])?["pid"] as? Int32
+        XCTAssertNotNil(firstPid)
+
+        let guardState = try runPiki(["device", "state", "--sim", "e2e-guard"])
+        XCTAssertTrue(guardState.stdout.contains("Appearance:  dark"), guardState.stdout)
+
+        let darkOpen2 = try runPiki(["open", "Examples/CounterApp", "--dark", "--background", "--headless", "--id", "e2e-guard", "--json"])
+        XCTAssertEqual(darkOpen2.exitCode, 0, darkOpen2.stderr)
+        let secondPid = (try JSONSerialization.jsonObject(with: Data(darkOpen2.stdout.utf8)) as? [String: Any])?["pid"] as? Int32
+        XCTAssertNotNil(secondPid)
+        XCTAssertNotEqual(firstPid, secondPid)
+        if let firstPid {
+            XCTAssertFalse(SimRegistry.isProcessAlive(firstPid), "Duplicate --id should terminate previous process")
+        }
+
+        // Tap by visible label and verify missing ref lists interactive elements
+        let labelTap = try runPiki(["tap", "Increment", "--sim", "e2e-guard"])
+        XCTAssertEqual(labelTap.exitCode, 0, labelTap.stderr)
+        let afterLabelTap = try runPiki(["describe", "--sim", "e2e-guard"])
+        XCTAssertTrue(afterLabelTap.stdout.contains("Tapped 1 times"), afterLabelTap.stdout)
+
+        let badTap = try runPiki(["tap", "@e999", "--sim", "e2e-guard"])
+        XCTAssertNotEqual(badTap.exitCode, 0)
+        XCTAssertTrue(badTap.stderr.contains("Available interactive elements:"), badTap.stderr)
+
+        // Default screenshot path (no path argument)
+        let autoShot = try runPiki(["screenshot", "--sim", "e2e-guard", "--json"])
+        XCTAssertEqual(autoShot.exitCode, 0, autoShot.stderr)
+        let shotObj = try JSONSerialization.jsonObject(with: Data(autoShot.stdout.utf8)) as? [String: Any]
+        let autoShotPath = shotObj?["path"] as? String
+        XCTAssertNotNil(autoShotPath)
+        if let autoShotPath {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: autoShotPath))
+        }
+
+        // Clear logs via CLI
+        let clearLogs = try runPiki(["logs", "--clear", "--sim", "e2e-guard"])
+        XCTAssertEqual(clearLogs.exitCode, 0, clearLogs.stderr)
+        let logsAfterClear = try runPiki(["logs", "--sim", "e2e-guard"])
+        XCTAssertTrue(logsAfterClear.stdout.contains("No log entries"), logsAfterClear.stdout)
+
+        // 4. Close all and verify zero leaked sims
         let closeAll = try runPiki(["close", "--all"])
         XCTAssertEqual(closeAll.exitCode, 0, closeAll.stderr)
 

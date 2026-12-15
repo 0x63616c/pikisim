@@ -18,6 +18,7 @@ struct OpenOptions: Sendable {
     let headless: Bool
     let watch: Bool
     let port: UInt16
+    let explicitPort: Bool
     let background: Bool
     let jsonOutput: Bool
     let targetName: String?
@@ -76,6 +77,15 @@ final class SimLauncher: @unchecked Sendable {
         let snapshotPath = registry.stateSnapshotPath(for: simId)
         try FileManager.default.createDirectory(atPath: sandboxDir, withIntermediateDirectories: true)
 
+        // Prevent duplicate --id process leaks: cleanly replace any active sim with the same ID.
+        if let existing = registry.listActive().first(where: { $0.id == simId }) {
+            if !options.jsonOutput {
+                printStderr("Replacing running simulator '\(simId)' (pid \(existing.pid))...")
+            }
+            terminateProcess(pid: existing.pid, socketPath: existing.socketPath)
+            registry.unregister(id: simId)
+        }
+
         let child = try spawnAppProcess(
             compiled: compiled,
             simId: simId,
@@ -128,9 +138,12 @@ final class SimLauncher: @unchecked Sendable {
         // Foreground mode: optionally start PikiViewerServer, optionally watch files
         let viewer: PikiViewerServer?
         if !options.headless {
-            let server = PikiViewerServer(port: options.port, registry: registry, focusedSimId: simId)
-            try server.start()
-            viewer = server
+            viewer = try startViewerServer(
+                preferredPort: options.port,
+                allowFallback: !options.explicitPort,
+                registry: registry,
+                focusedSimId: simId
+            )
         } else {
             viewer = nil
         }
@@ -280,6 +293,28 @@ final class SimLauncher: @unchecked Sendable {
     }
 
     // MARK: - Process Management
+
+    func startViewerServer(
+        preferredPort: UInt16,
+        allowFallback: Bool,
+        registry: SimRegistry,
+        focusedSimId: String?
+    ) throws -> PikiViewerServer {
+        let maxAttempts = allowFallback ? 20 : 1
+        var lastError: Error?
+        for offset in 0..<maxAttempts {
+            let candidate = UInt32(preferredPort) + UInt32(offset)
+            guard candidate <= UInt32(UInt16.max) else { break }
+            let server = PikiViewerServer(port: UInt16(candidate), registry: registry, focusedSimId: focusedSimId)
+            do {
+                try server.start()
+                return server
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? CLIError.ioError("Failed to start Web UI server on port \(preferredPort)")
+    }
 
     private func spawnAppProcess(
         compiled: CompiledApp,
