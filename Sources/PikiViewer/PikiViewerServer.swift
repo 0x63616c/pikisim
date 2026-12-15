@@ -293,8 +293,27 @@ public final class PikiViewerServer: @unchecked Sendable {
     }
 
     private func route(request: HTTPRequest) -> HTTPResponse {
+        // Block DNS-rebinding attacks against the loopback HTTP server
+        guard Self.isLoopbackHost(request.headers["host"]) else {
+            return .error(403, "Forbidden", message: "Rejected non-loopback Host header")
+        }
+
+        // Enforce same-origin loopback checks on state-mutating / preflight requests
+        if request.method != "GET" && request.method != "HEAD" {
+            if let origin = request.headers["origin"], !Self.isLoopbackOrigin(origin) {
+                return .error(403, "Forbidden", message: "Cross-origin requests are not permitted")
+            }
+        }
+
         if request.method == "OPTIONS" {
             return .noContent
+        }
+
+        if request.method == "POST" {
+            let contentType = request.headers["content-type"]?.lowercased() ?? ""
+            guard contentType.contains("application/json") else {
+                return .error(415, "Unsupported Media Type", message: "Expected Content-Type: application/json")
+            }
         }
 
         if request.method == "GET" && (request.path == "/" || request.path == "/index.html") {
@@ -568,14 +587,49 @@ public final class PikiViewerServer: @unchecked Sendable {
         return HTTPRequest(method: method, path: path, query: query, headers: headers, body: body)
     }
 
+    private static func isLoopbackHost(_ rawHost: String?) -> Bool {
+        guard let raw = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else {
+            return false
+        }
+        if raw.hasPrefix("[") {
+            guard let closeIdx = raw.firstIndex(of: "]") else { return false }
+            let bracketed = String(raw[...closeIdx])
+            let rest = raw[raw.index(after: closeIdx)...]
+            guard bracketed == "[::1]" else { return false }
+            if rest.isEmpty { return true }
+            guard rest.first == ":", let port = UInt16(rest.dropFirst()), port > 0 else { return false }
+            return true
+        }
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return false }
+        let host = parts[0]
+        guard host == "127.0.0.1" || host == "localhost" else { return false }
+        if parts.count == 2 {
+            guard let port = UInt16(parts[1]), port > 0 else { return false }
+        }
+        return true
+    }
+
+    private static func isLoopbackOrigin(_ rawOrigin: String) -> Bool {
+        let trimmed = rawOrigin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.hasPrefix("http://") else { return false }
+        let hostPart = String(trimmed.dropFirst("http://".count))
+        guard !hostPart.contains("/"), !hostPart.contains("?"), !hostPart.contains("@") else {
+            return false
+        }
+        return isLoopbackHost(hostPart)
+    }
+
     private static func writeHTTPResponse(fd: Int32, response: HTTPResponse) {
         var headerLines = [
             "HTTP/1.1 \(response.status) \(response.statusText)",
             "Content-Type: \(response.contentType)",
             "Content-Length: \(response.body.count)",
-            "Access-Control-Allow-Origin: *",
-            "Access-Control-Allow-Methods: GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type",
+            "X-Content-Type-Options: nosniff",
+            "X-Frame-Options: DENY",
+            "Content-Security-Policy: frame-ancestors 'none'",
+            "Referrer-Policy: no-referrer",
             "Connection: close",
         ]
         for (k, v) in response.extraHeaders {

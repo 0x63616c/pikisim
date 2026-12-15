@@ -162,7 +162,11 @@ public final class UnixSocketServer: @unchecked Sendable {
 
     public func start() throws {
         let dir = (socketPath as NSString).deletingLastPathComponent
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         unlink(socketPath)
 
         #if canImport(Darwin)
@@ -194,6 +198,7 @@ public final class UnixSocketServer: @unchecked Sendable {
             #endif
             throw UnixSocketError.bindFailed(socketPath, err)
         }
+        _ = chmod(socketPath, 0o600)
 
         #if canImport(Darwin)
         let listened = Darwin.listen(fd, 64)

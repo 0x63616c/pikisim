@@ -4,15 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   linux:
     name: Linux (Swift 6.3)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container:
       image: swift:6.3-noble
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install SQLite & Fonts
         run: |
           apt-get update
@@ -25,8 +32,11 @@ jobs:
   macos:
     name: macOS (Apple Silicon)
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build piki CLI
         run: swift build --product piki
       - name: Run full test suite

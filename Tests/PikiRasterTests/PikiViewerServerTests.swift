@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -64,15 +69,146 @@ final class PikiViewerServerTests: XCTestCase {
         XCTAssertTrue(simsResp.contentType.contains("application/json"))
         XCTAssertTrue(simsResp.body.contains(#""sims""#))
         XCTAssertTrue(simsResp.body.contains(#""sim-test-1""#))
+
+        // Verify security headers and absence of wildcard CORS
+        XCTAssertNil(simsResp.headers["access-control-allow-origin"])
+        XCTAssertEqual(simsResp.headers["x-frame-options"], "DENY")
+        XCTAssertEqual(simsResp.headers["x-content-type-options"], "nosniff")
+    }
+
+    func testViewerServerBlocksDNSRebindingAndCrossOriginCSRF() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("piki-viewer-sec-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let registry = SimRegistry(rootDir: tmpDir.path)
+        let server = PikiViewerServer(port: 0, registry: registry, focusedSimId: "sim-sec-1")
+        try server.start()
+        defer { server.stop() }
+
+        let baseURL = server.urlString
+        let port = UInt16(URL(string: baseURL)!.port!)
+
+        // 1. DNS rebinding: raw HTTP/1.1 request with non-loopback Host header must be rejected with 403
+        let rawRebind = try sendRawHTTP(
+            port: port,
+            rawRequest: "GET /api/sims HTTP/1.1\r\nHost: evil.example.com:\(port)\r\nConnection: close\r\n\r\n"
+        )
+        XCTAssertTrue(rawRebind.hasPrefix("HTTP/1.1 403 "), "Expected 403 Forbidden, got: \(rawRebind)")
+
+        // 2. Cross-origin POST: external Origin header must be rejected with 403
+        let crossOriginResp = try fetch(
+            url: "\(baseURL)/api/sim/sim-sec-1/action",
+            method: "POST",
+            headers: [
+                "Origin": "https://evil.example.com",
+                "Content-Type": "application/json",
+            ],
+            body: Data(#"{"describe":{}}"#.utf8)
+        )
+        XCTAssertEqual(crossOriginResp.statusCode, 403)
+
+        // 3. Sandboxed iframe Origin: null must be rejected with 403
+        let nullOriginResp = try fetch(
+            url: "\(baseURL)/api/sim/sim-sec-1/action",
+            method: "POST",
+            headers: [
+                "Origin": "null",
+                "Content-Type": "application/json",
+            ],
+            body: Data(#"{"describe":{}}"#.utf8)
+        )
+        XCTAssertEqual(nullOriginResp.statusCode, 403)
+
+        // 4. Drive-by no-cors POST with text/plain must be rejected with 415
+        let plainPostResp = try fetch(
+            url: "\(baseURL)/api/sim/sim-sec-1/action",
+            method: "POST",
+            headers: ["Content-Type": "text/plain"],
+            body: Data(#"{"describe":{}}"#.utf8)
+        )
+        XCTAssertEqual(plainPostResp.statusCode, 415)
+
+        // 5. Same-origin loopback POST with application/json passes security checks (404 sim not found)
+        let validLoopbackResp = try fetch(
+            url: "\(baseURL)/api/sim/sim-sec-1/action",
+            method: "POST",
+            headers: [
+                "Origin": baseURL,
+                "Content-Type": "application/json",
+            ],
+            body: Data(#"{"describe":{}}"#.utf8)
+        )
+        XCTAssertEqual(validLoopbackResp.statusCode, 404)
     }
 
     private struct FetchedResponse {
         let statusCode: Int
         let contentType: String
+        let headers: [String: String]
         let body: String
     }
 
-    private func fetch(url: String) throws -> FetchedResponse {
+    private func sendRawHTTP(port: UInt16, rawRequest: String) throws -> String {
+        #if canImport(Darwin)
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        #else
+        let fd = Glibc.socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer {
+            #if canImport(Darwin)
+            Darwin.close(fd)
+            #else
+            Glibc.close(fd)
+            #endif
+        }
+        var addr = sockaddr_in()
+        #if canImport(Darwin)
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                #if canImport(Darwin)
+                Darwin.connect(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                #else
+                Glibc.connect(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                #endif
+            }
+        }
+        XCTAssertEqual(rc, 0)
+        let reqBytes = Array(rawRequest.utf8)
+        _ = reqBytes.withUnsafeBytes { buf in
+            #if canImport(Darwin)
+            Darwin.write(fd, buf.baseAddress!, buf.count)
+            #else
+            Glibc.write(fd, buf.baseAddress!, buf.count)
+            #endif
+        }
+        var out = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            #if canImport(Darwin)
+            let n = Darwin.read(fd, &chunk, chunk.count)
+            #else
+            let n = Glibc.read(fd, &chunk, chunk.count)
+            #endif
+            if n <= 0 { break }
+            out.append(contentsOf: chunk[0..<n])
+        }
+        return String(data: out, encoding: .utf8) ?? ""
+    }
+
+    private func fetch(
+        url: String,
+        method: String = "GET",
+        headers: [String: String] = [:],
+        body: Data? = nil
+    ) throws -> FetchedResponse {
         let sem = DispatchSemaphore(value: 0)
         final class Box: @unchecked Sendable {
             var data: Data?
@@ -80,7 +216,13 @@ final class PikiViewerServerTests: XCTestCase {
             var error: Error?
         }
         let box = Box()
-        URLSession.shared.dataTask(with: URL(string: url)!) { data, response, error in
+        var req = URLRequest(url: URL(string: url)!)
+        req.httpMethod = method
+        req.httpBody = body
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        URLSession.shared.dataTask(with: req) { data, response, error in
             box.data = data
             box.response = response as? HTTPURLResponse
             box.error = error
@@ -90,7 +232,11 @@ final class PikiViewerServerTests: XCTestCase {
         if let error = box.error { throw error }
         let statusCode = box.response?.statusCode ?? 0
         let contentType = box.response?.value(forHTTPHeaderField: "Content-Type") ?? ""
-        let body = String(data: box.data ?? Data(), encoding: .utf8) ?? ""
-        return FetchedResponse(statusCode: statusCode, contentType: contentType, body: body)
+        var lowerHeaders: [String: String] = [:]
+        for (k, v) in box.response?.allHeaderFields ?? [:] {
+            lowerHeaders[String(describing: k).lowercased()] = String(describing: v)
+        }
+        let respBody = String(data: box.data ?? Data(), encoding: .utf8) ?? ""
+        return FetchedResponse(statusCode: statusCode, contentType: contentType, headers: lowerHeaders, body: respBody)
     }
 }

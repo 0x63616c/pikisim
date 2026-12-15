@@ -6,6 +6,20 @@ xcuserdata/
 DerivedData/
 *.xcodeproj
 .piki/
+
+# Secrets, keys, & Apple signing credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*credentials*.json
+*secret*.json
+
 *.png
 !Tests/**/Fixtures/*.png
 !docs/**/*.png

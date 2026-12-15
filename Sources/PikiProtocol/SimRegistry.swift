@@ -106,10 +106,23 @@ public struct SimRegistry: Sendable {
     }
 
     public func register(_ entry: SimRegistration) throws {
+        try FileManager.default.createDirectory(
+            atPath: rootDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        _ = chmod(rootDir, 0o700)
         let dir = sandboxDir(for: entry.id)
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        _ = chmod(dir, 0o700)
         let data = try JSONEncoder().encode(entry)
-        try data.write(to: URL(fileURLWithPath: metaPath(for: entry.id)), options: .atomic)
+        let metaURL = URL(fileURLWithPath: metaPath(for: entry.id))
+        try data.write(to: metaURL, options: .atomic)
+        _ = chmod(metaURL.path, 0o600)
     }
 
     public func unregister(id: String, removeSandbox: Bool = false) {
