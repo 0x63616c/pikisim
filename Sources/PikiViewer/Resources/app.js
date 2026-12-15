@@ -35,6 +35,10 @@
       statusText: '',
       statusIsError: false,
       metrics: null,
+      autoTried: false,
+      liveSync: false,
+      liveSyncTimer: null,
+      captureInFlight: false,
     },
     inspectorOpen: true,
     inspectorTab: ['tree', 'device', 'logs', 'network'].includes(paramTab) ? paramTab : 'tree',
@@ -102,7 +106,12 @@
     $compareWorkspace.hidden = mode !== 'compare';
     if (mode === 'compare') {
       renderCompareWorkspace();
+      if (!state.compare.refDataUrl && !state.compare.autoTried) {
+        state.compare.autoTried = true;
+        captureFromIOSSimulator({ silent: true });
+      }
     } else {
+      stopCompareLiveSync();
       renderStage();
     }
   }
@@ -1185,7 +1194,33 @@
   // PeachSim-Style Compare Workspace (iOS Simulator vs Piki)
   // =========================================================================
 
-  function loadCompareReference(dataUrl, label) {
+  function stopCompareLiveSync() {
+    state.compare.liveSync = false;
+    if (state.compare.liveSyncTimer) {
+      clearInterval(state.compare.liveSyncTimer);
+      state.compare.liveSyncTimer = null;
+    }
+  }
+
+  function toggleCompareLiveSync() {
+    if (state.compare.liveSync) {
+      stopCompareLiveSync();
+      renderCompareWorkspace();
+      return;
+    }
+    state.compare.liveSync = true;
+    renderCompareWorkspace();
+    captureFromIOSSimulator({ silent: true });
+    state.compare.liveSyncTimer = setInterval(() => {
+      if (state.viewMode !== 'compare') {
+        stopCompareLiveSync();
+        return;
+      }
+      captureFromIOSSimulator({ silent: true });
+    }, 1200);
+  }
+
+  function loadCompareReference(dataUrl, label, { softUpdate = false } = {}) {
     state.compare.refDataUrl = dataUrl;
     state.compare.refLabel = label || 'Reference PNG';
     state.compare.statusText = '';
@@ -1193,6 +1228,14 @@
     const img = new Image();
     img.onload = () => {
       state.compare.refImage = img;
+      if (softUpdate) {
+        const $refImg = $compareWorkspace.querySelector('[data-compare-ref-img]');
+        if ($refImg) {
+          $refImg.src = dataUrl;
+          updateCompareDiffAndMetrics();
+          return;
+        }
+      }
       renderCompareWorkspace();
     };
     img.onerror = () => {
@@ -1203,33 +1246,43 @@
     img.src = dataUrl;
   }
 
-  async function captureFromIOSSimulator() {
-    state.compare.statusText = 'Capturing from booted Apple iOS Simulator…';
-    state.compare.statusIsError = false;
-    renderCompareWorkspace();
+  async function captureFromIOSSimulator({ silent = false } = {}) {
+    if (state.compare.captureInFlight) return;
+    state.compare.captureInFlight = true;
+    if (!silent) {
+      state.compare.statusText = 'Capturing from booted Apple iOS Simulator…';
+      state.compare.statusIsError = false;
+      renderCompareWorkspace();
+    }
     try {
       const res = await fetch('/api/ios-sims/capture?t=' + Date.now());
       if (!res.ok) {
-        let msg = `Capture failed (HTTP ${res.status})`;
-        try {
-          const j = await res.json();
-          if (j && j.error) msg = j.error;
-        } catch {}
-        state.compare.statusText = msg;
-        state.compare.statusIsError = true;
-        renderCompareWorkspace();
+        if (!silent) {
+          let msg = `Capture failed (HTTP ${res.status})`;
+          try {
+            const j = await res.json();
+            if (j && j.error) msg = j.error;
+          } catch {}
+          state.compare.statusText = msg;
+          state.compare.statusIsError = true;
+          renderCompareWorkspace();
+        }
         return;
       }
       const blob = await res.blob();
       const reader = new FileReader();
       reader.onload = () => {
-        loadCompareReference(reader.result, 'iOS Simulator (Live)');
+        loadCompareReference(reader.result, 'iOS Simulator (Live)', { softUpdate: Boolean(state.compare.refDataUrl) });
       };
       reader.readAsDataURL(blob);
     } catch (err) {
-      state.compare.statusText = `Capture failed: ${err.message}`;
-      state.compare.statusIsError = true;
-      renderCompareWorkspace();
+      if (!silent) {
+        state.compare.statusText = `Capture failed: ${err.message}`;
+        state.compare.statusIsError = true;
+        renderCompareWorkspace();
+      }
+    } finally {
+      state.compare.captureInFlight = false;
     }
   }
 
@@ -1401,6 +1454,7 @@
           <button data-cmp-mode="diff" class="${state.compare.mode === 'diff' ? 'active' : ''}" type="button">Diff Heatmap</button>
         </div>
         <button id="btnCaptureIOSSim" class="compare-btn primary" type="button">Capture iOS Sim</button>
+        <button id="btnToggleLiveSync" class="compare-btn ${state.compare.liveSync ? 'primary' : ''}" type="button" title="Auto-refresh Apple iOS Simulator every 1.2s">${state.compare.liveSync ? '● Live Sync' : 'Live Sync'}</button>
         <button id="btnUploadRefPNG" class="compare-btn" type="button">Load PNG…</button>
         <div class="compare-metrics" data-compare-metrics>
           ${hasRef ? '<span class="mono">Computing diff…</span>' : '<span class="mono">Drop a reference PNG or capture iOS Sim</span>'}
@@ -1410,7 +1464,7 @@
     `;
 
     const refBoxContent = hasRef
-      ? `<img src="${state.compare.refDataUrl}" alt="${escapeHtml(state.compare.refLabel)}" />`
+      ? `<img data-compare-ref-img src="${state.compare.refDataUrl}" alt="${escapeHtml(state.compare.refLabel)}" />`
       : `<div class="compare-dropzone">
            <strong>No reference capture yet</strong>
            <p>Click <b>Capture iOS Sim</b> to grab a live frame from Xcode Simulator, or drop any PNG screenshot here.</p>
@@ -1491,11 +1545,28 @@
       });
     });
     const $capBtn = document.getElementById('btnCaptureIOSSim');
-    if ($capBtn) $capBtn.addEventListener('click', captureFromIOSSimulator);
+    if ($capBtn) $capBtn.addEventListener('click', () => captureFromIOSSimulator());
+    const $syncBtn = document.getElementById('btnToggleLiveSync');
+    if ($syncBtn) $syncBtn.addEventListener('click', toggleCompareLiveSync);
     const $upBtn = document.getElementById('btnUploadRefPNG');
     if ($upBtn) $upBtn.addEventListener('click', () => $compareFileInput.click());
     const $dzBtn = document.getElementById('btnDropzoneUpload');
     if ($dzBtn) $dzBtn.addEventListener('click', () => $compareFileInput.click());
+
+    // Make the Piki screen interactive in Side-by-Side mode!
+    if (state.compare.mode === 'side-by-side') {
+      const $pikiCanvas = $compareWorkspace.querySelector('[data-compare-piki-canvas]');
+      if ($pikiCanvas) {
+        $pikiCanvas.style.cursor = 'pointer';
+        $pikiCanvas.addEventListener('click', (e) => {
+          const rect = $pikiCanvas.getBoundingClientRect();
+          const ptX = ((e.clientX - rect.left) / rect.width) * device.width;
+          const ptY = ((e.clientY - rect.top) / rect.height) * device.height;
+          window.PikiRenderer?.triggerRipple(sim.id, ptX, ptY, false);
+          sendAction(sim.id, { tap: { x: ptX, y: ptY } });
+        });
+      }
+    }
 
     // Bind interactive curtain slider drag
     const $curtain = document.getElementById('compareCurtain');
