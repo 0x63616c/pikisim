@@ -1,0 +1,882 @@
+import Foundation
+import PikiProtocol
+import PikiRaster
+
+// MARK: - ProposedViewSize
+
+public struct ProposedViewSize: Sendable, Equatable {
+    public var width: Double?
+    public var height: Double?
+
+    public init(width: Double?, height: Double?) {
+        self.width = width
+        self.height = height
+    }
+
+    public static let unspecified = ProposedViewSize(width: nil, height: nil)
+    public static let zero = ProposedViewSize(width: 0, height: 0)
+    public static let infinity = ProposedViewSize(width: .infinity, height: .infinity)
+}
+
+// MARK: - LayoutEngine (2-Pass SwiftUI Layout)
+
+public final class LayoutEngine: @unchecked Sendable {
+    public let rasterizer: PikiRasterizer
+    public let scrollOffsetProvider: (String) -> PikiPoint
+    public let scrollOffsetClamper: (String, PikiPoint, PikiSize, PikiSize) -> PikiPoint
+
+    public static let defaultStackSpacing: Double = 8.0
+    public static let navBarHeight: Double = 44.0
+    public static let tabBarHeight: Double = 54.0
+
+    public init(
+        rasterizer: PikiRasterizer = PikiRasterizer(),
+        scrollOffsetProvider: @escaping (String) -> PikiPoint = { _ in .zero },
+        scrollOffsetClamper: @escaping (String, PikiPoint, PikiSize, PikiSize) -> PikiPoint = { _, offset, viewport, content in
+            let maxX = max(0, content.width - viewport.width)
+            let maxY = max(0, content.height - viewport.height)
+            return PikiPoint(
+                x: min(max(0, offset.x), maxX),
+                y: min(max(0, offset.y), maxY)
+            )
+        }
+    ) {
+        self.rasterizer = rasterizer
+        self.scrollOffsetProvider = scrollOffsetProvider
+        self.scrollOffsetClamper = scrollOffsetClamper
+    }
+
+    // MARK: - Pass 1: Measure
+
+    public func measure(_ node: RenderNode, proposed: ProposedViewSize, axisHint: PikiAxisSet = []) -> PikiSize {
+        switch node.kind {
+        case .empty:
+            return .zero
+
+        case .group:
+            let flat = node.flattenedChildren()
+            if flat.isEmpty { return .zero }
+            if flat.count == 1 {
+                return measure(flat[0], proposed: proposed, axisHint: axisHint)
+            }
+            // Multiple children inside a bare Group act like an implicit VStack(spacing: 8)
+            return measureVStack(children: flat, spacing: Self.defaultStackSpacing, proposed: proposed)
+
+        case .vstack(_, let spacing):
+            let flat = node.flattenedChildren()
+            return measureVStack(children: flat, spacing: spacing ?? Self.defaultStackSpacing, proposed: proposed)
+
+        case .hstack(_, let spacing):
+            let flat = node.flattenedChildren()
+            return measureHStack(children: flat, spacing: spacing ?? Self.defaultStackSpacing, proposed: proposed)
+
+        case .zstack:
+            let flat = node.flattenedChildren()
+            var maxW = 0.0
+            var maxH = 0.0
+            for child in flat {
+                let s = measure(child, proposed: proposed)
+                maxW = max(maxW, s.width)
+                maxH = max(maxH, s.height)
+            }
+            return PikiSize(width: maxW, height: maxH)
+
+        case .scrollView(let axes, _, _):
+            let childProposed = ProposedViewSize(
+                width: axes.contains(.horizontal) ? nil : proposed.width,
+                height: axes.contains(.vertical) ? nil : proposed.height
+            )
+            let contentSize = measureSingleOrVStack(node.flattenedChildren(), proposed: childProposed)
+            let w: Double
+            if axes.contains(.horizontal) {
+                w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? contentSize.width
+            } else {
+                w = proposed.width.flatMap { $0.isFinite ? min($0, max(contentSize.width, $0)) : nil } ?? contentSize.width
+                // On non-scrolling axis, match child width clamped to proposed width if proposed is finite
+                let nonScrollW = proposed.width.flatMap { $0.isFinite ? max(contentSize.width, 0) : nil } ?? contentSize.width
+                _ = w
+                let finalW = proposed.width.flatMap { $0.isFinite ? min(nonScrollW, $0) : nil } ?? nonScrollW
+                let finalH: Double
+                if axes.contains(.vertical) {
+                    finalH = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? contentSize.height
+                } else {
+                    finalH = contentSize.height
+                }
+                return PikiSize(width: finalW, height: finalH)
+            }
+            let h: Double
+            if axes.contains(.vertical) {
+                h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? contentSize.height
+            } else {
+                h = contentSize.height
+            }
+            return PikiSize(width: w, height: h)
+
+        case .list:
+            let contentSize = measureVStack(
+                children: node.flattenedChildren(),
+                spacing: 0,
+                proposed: ProposedViewSize(width: proposed.width, height: nil)
+            )
+            let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? contentSize.width
+            let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? contentSize.height
+            return PikiSize(width: w, height: h)
+
+        case .navigationStack:
+            let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 390
+            let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 800
+            return PikiSize(width: w, height: h)
+
+        case .tabView:
+            let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 390
+            let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 800
+            return PikiSize(width: w, height: h)
+
+        case .sheet, .alert:
+            let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 390
+            let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 800
+            return PikiSize(width: w, height: h)
+
+        case .padding(let insets):
+            let hPad = insets.leading + insets.trailing
+            let vPad = insets.top + insets.bottom
+            let childProposed = ProposedViewSize(
+                width: proposed.width.map { $0.isFinite ? max(0, $0 - hPad) : $0 },
+                height: proposed.height.map { $0.isFinite ? max(0, $0 - vPad) : $0 }
+            )
+            let childSize = measureSingleOrVStack(node.children, proposed: childProposed)
+            return PikiSize(width: childSize.width + hPad, height: childSize.height + vPad)
+
+        case .frame(let width, let height, let minW, let idealW, let maxW, let minH, let idealH, let maxH, _):
+            let propW = computeFrameProposal(proposed: proposed.width, fixed: width, min: minW, ideal: idealW, max: maxW)
+            let propH = computeFrameProposal(proposed: proposed.height, fixed: height, min: minH, ideal: idealH, max: maxH)
+            let childSize = measureSingleOrVStack(node.children, proposed: ProposedViewSize(width: propW, height: propH))
+            let finalW = computeFrameResult(proposed: proposed.width, child: childSize.width, fixed: width, min: minW, ideal: idealW, max: maxW)
+            let finalH = computeFrameResult(proposed: proposed.height, child: childSize.height, fixed: height, min: minH, ideal: idealH, max: maxH)
+            return PikiSize(width: finalW, height: finalH)
+
+        case .background:
+            return measureSingleOrVStack(node.children, proposed: proposed)
+
+        case .overlay:
+            return measureSingleOrVStack(node.children, proposed: proposed)
+
+        case .geometryReader:
+            let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 10
+            let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 10
+            return PikiSize(width: w, height: h)
+
+        case .text(let content, let font, _, _, let lineLimit):
+            let maxW = proposed.width.flatMap { $0.isFinite ? $0 : nil }
+            var sz = rasterizer.measureText(
+                content,
+                fontFamily: font.family,
+                fontSize: font.size,
+                weight: font.weight,
+                maxWidth: maxW
+            )
+            let lineHeight = font.size * 1.25
+            if let lineLimit, lineLimit > 0 {
+                sz.height = min(sz.height, Double(lineLimit) * lineHeight)
+            }
+            if content.isEmpty {
+                sz.height = lineHeight
+            }
+            return sz
+
+        case .button(_, let style, _, _, _, _):
+            let pad = buttonPadding(for: style)
+            let childProposed = ProposedViewSize(
+                width: proposed.width.map { $0.isFinite ? max(0, $0 - pad.leading - pad.trailing) : $0 },
+                height: proposed.height.map { $0.isFinite ? max(0, $0 - pad.top - pad.bottom) : $0 }
+            )
+            let labelSize = measureSingleOrVStack(node.children, proposed: childProposed)
+            let w = labelSize.width + pad.leading + pad.trailing
+            let h = max(labelSize.height + pad.top + pad.bottom, style == .plain ? labelSize.height : 36)
+            return PikiSize(width: w, height: h)
+
+        case .textField(let placeholder, let text, _, let font, _, _, _):
+            let display = text.isEmpty ? placeholder : text
+            let textSize = rasterizer.measureText(
+                display.isEmpty ? " " : display,
+                fontFamily: font.family,
+                fontSize: font.size,
+                weight: font.weight,
+                maxWidth: nil
+            )
+            let minW = max(120, textSize.width + 24)
+            let w: Double
+            if let pw = proposed.width, pw.isFinite {
+                w = pw
+            } else {
+                w = minW
+            }
+            let h = max(38, textSize.height + 16)
+            return PikiSize(width: w, height: h)
+
+        case .toggle(let labelText, _, let font, _, _, _):
+            let switchW: Double = 51
+            let switchH: Double = 31
+            let gap: Double = 12
+            let maxLabelW = proposed.width.flatMap { $0.isFinite ? max(0, $0 - switchW - gap) : nil }
+            let labelSize: PikiSize
+            if let labelText, !labelText.isEmpty {
+                labelSize = rasterizer.measureText(
+                    labelText,
+                    fontFamily: font.family,
+                    fontSize: font.size,
+                    weight: font.weight,
+                    maxWidth: maxLabelW
+                )
+            } else if !node.children.isEmpty {
+                labelSize = measureSingleOrVStack(node.children, proposed: ProposedViewSize(width: maxLabelW, height: proposed.height))
+            } else {
+                labelSize = .zero
+            }
+            let naturalW = (labelSize.width > 0 ? labelSize.width + gap : 0) + switchW
+            let w: Double
+            if let pw = proposed.width, pw.isFinite {
+                w = max(naturalW, pw) == naturalW ? min(naturalW, pw) : pw
+            } else {
+                w = naturalW
+            }
+            let h = max(switchH, labelSize.height)
+            return PikiSize(width: w, height: h)
+
+        case .divider:
+            if axisHint.contains(.horizontal) {
+                return PikiSize(width: 1, height: proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 10)
+            } else {
+                return PikiSize(width: proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 10, height: 1)
+            }
+
+        case .spacer(let minLength):
+            let minVal = minLength ?? 0
+            if axisHint.contains(.vertical) {
+                let h: Double
+                if let ph = proposed.height, ph.isFinite {
+                    h = max(minVal, ph)
+                } else {
+                    h = minVal
+                }
+                return PikiSize(width: 0, height: h)
+            } else if axisHint.contains(.horizontal) {
+                let w: Double
+                if let pw = proposed.width, pw.isFinite {
+                    w = max(minVal, pw)
+                } else {
+                    w = minVal
+                }
+                return PikiSize(width: w, height: 0)
+            } else {
+                let w = proposed.width.flatMap { $0.isFinite ? max(minVal, $0) : nil } ?? minVal
+                let h = proposed.height.flatMap { $0.isFinite ? max(minVal, $0) : nil } ?? minVal
+                return PikiSize(width: w, height: h)
+            }
+
+        case .color, .linearGradient, .shape:
+            let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 10
+            let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 10
+            return PikiSize(width: w, height: h)
+
+        case .image(_, let systemName, _, let resizable, _, _):
+            if resizable {
+                let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 24
+                let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 24
+                return PikiSize(width: w, height: h)
+            } else if systemName != nil {
+                return PikiSize(width: 22, height: 22)
+            } else {
+                let w = proposed.width.flatMap { $0.isFinite ? min(120, $0) : nil } ?? 120
+                let h = proposed.height.flatMap { $0.isFinite ? min(120, $0) : nil } ?? 120
+                return PikiSize(width: w, height: h)
+            }
+        }
+    }
+
+    // MARK: - Pass 2: Layout
+
+    public func layout(_ node: RenderNode, in rect: PikiRect) {
+        node.frame = rect
+
+        switch node.kind {
+        case .empty:
+            break
+
+        case .group:
+            let flat = node.flattenedChildren()
+            if flat.count == 1 {
+                layout(flat[0], in: rect)
+            } else if flat.count > 1 {
+                layoutVStack(children: flat, alignment: .center, spacing: Self.defaultStackSpacing, in: rect)
+            }
+
+        case .vstack(let alignment, let spacing):
+            let flat = node.flattenedChildren()
+            layoutVStack(children: flat, alignment: alignment, spacing: spacing ?? Self.defaultStackSpacing, in: rect)
+
+        case .hstack(let alignment, let spacing):
+            let flat = node.flattenedChildren()
+            layoutHStack(children: flat, alignment: alignment, spacing: spacing ?? Self.defaultStackSpacing, in: rect)
+
+        case .zstack(let alignment):
+            let flat = node.flattenedChildren()
+            let proposed = ProposedViewSize(width: rect.width, height: rect.height)
+            for child in flat {
+                let sz = measure(child, proposed: proposed)
+                let childRect = alignedRect(size: sz, in: rect, alignment: alignment)
+                layout(child, in: childRect)
+            }
+
+        case .scrollView(let axes, _, let defaultAnchorBottom):
+            let flat = node.flattenedChildren()
+            let childProposed = ProposedViewSize(
+                width: axes.contains(.horizontal) ? nil : rect.width,
+                height: axes.contains(.vertical) ? nil : rect.height
+            )
+            let measuredContent = measureSingleOrVStack(flat, proposed: childProposed)
+            let contentW = axes.contains(.horizontal) ? max(rect.width, measuredContent.width) : rect.width
+            let contentH = axes.contains(.vertical) ? measuredContent.height : rect.height
+            node.contentSize = PikiSize(width: contentW, height: contentH)
+
+            var rawOffset = scrollOffsetProvider(node.path)
+            if defaultAnchorBottom && rawOffset.y == 0 && contentH > rect.height {
+                rawOffset.y = contentH - rect.height
+            }
+            let clamped = scrollOffsetClamper(node.path, rawOffset, PikiSize(width: rect.width, height: rect.height), node.contentSize)
+            node.scrollOffset = clamped
+
+            let contentRect = PikiRect(
+                x: rect.minX - clamped.x,
+                y: rect.minY - clamped.y,
+                width: contentW,
+                height: contentH
+            )
+            if flat.count == 1 {
+                let childSize = measure(flat[0], proposed: ProposedViewSize(width: contentW, height: axes.contains(.vertical) ? nil : contentH))
+                let childRect = PikiRect(
+                    x: contentRect.minX,
+                    y: contentRect.minY,
+                    width: axes.contains(.horizontal) ? childSize.width : min(contentW, max(childSize.width, contentW)),
+                    height: childSize.height
+                )
+                layout(flat[0], in: childRect)
+            } else if flat.count > 1 {
+                layoutVStack(children: flat, alignment: .leading, spacing: Self.defaultStackSpacing, in: contentRect)
+            }
+
+        case .list:
+            let flat = node.flattenedChildren()
+            let contentSize = measureVStack(children: flat, spacing: 0, proposed: ProposedViewSize(width: rect.width, height: nil))
+            node.contentSize = PikiSize(width: rect.width, height: contentSize.height)
+            let rawOffset = scrollOffsetProvider(node.path)
+            let clamped = scrollOffsetClamper(node.path, rawOffset, PikiSize(width: rect.width, height: rect.height), node.contentSize)
+            node.scrollOffset = clamped
+
+            var y = rect.minY - clamped.y
+            for child in flat {
+                let sz = measure(child, proposed: ProposedViewSize(width: rect.width - 32, height: nil))
+                let rowH = max(44, sz.height + 16)
+                let childRect = PikiRect(
+                    x: rect.minX + 16,
+                    y: y + (rowH - sz.height) / 2,
+                    width: max(0, rect.width - 32),
+                    height: sz.height
+                )
+                layout(child, in: childRect)
+                y += rowH
+            }
+            node.contentSize.height = max(node.contentSize.height, y - (rect.minY - clamped.y))
+
+        case .navigationStack(let title, _, let canPop, _, let leadingItems, let trailingItems):
+            let showBar = (title != nil && !(title?.isEmpty ?? true)) || canPop || !leadingItems.isEmpty || !trailingItems.isEmpty
+            let barH = showBar ? Self.navBarHeight : 0
+            if canPop {
+                node.navBackButtonFrame = PikiRect(x: rect.minX + 8, y: rect.minY + 4, width: 72, height: 36)
+            } else {
+                node.navBackButtonFrame = nil
+            }
+            // Lay out toolbar leading / trailing items
+            var lx = rect.minX + (canPop ? 84 : 12)
+            for item in leadingItems {
+                let sz = measure(item, proposed: ProposedViewSize(width: 120, height: 36))
+                layout(item, in: PikiRect(x: lx, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
+                lx += sz.width + 8
+            }
+            var rx = rect.maxX - 12
+            for item in trailingItems.reversed() {
+                let sz = measure(item, proposed: ProposedViewSize(width: 120, height: 36))
+                rx -= sz.width
+                layout(item, in: PikiRect(x: rx, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
+                rx -= 8
+            }
+
+            let contentRect = PikiRect(
+                x: rect.minX,
+                y: rect.minY + barH,
+                width: rect.width,
+                height: max(0, rect.height - barH)
+            )
+            if let activeChild = node.children.first {
+                let sz = measure(activeChild, proposed: ProposedViewSize(width: contentRect.width, height: contentRect.height))
+                let childRect = alignedRect(size: sz, in: contentRect, alignment: .center)
+                layout(activeChild, in: childRect)
+            }
+
+        case .tabView(let tabs, let selectedIndex, _):
+            let activeTab = tabs.isEmpty ? nil : tabs[min(max(0, selectedIndex), tabs.count - 1)].content
+            let hidesBar = node.wantsHideTabBar() || (activeTab?.wantsHideTabBar() ?? false)
+            let barH = (tabs.isEmpty || hidesBar) ? 0 : Self.tabBarHeight
+            let contentRect = PikiRect(
+                x: rect.minX,
+                y: rect.minY,
+                width: rect.width,
+                height: max(0, rect.height - barH)
+            )
+            if !tabs.isEmpty {
+                let idx = min(max(0, selectedIndex), tabs.count - 1)
+                let active = tabs[idx].content
+                let sz = measure(active, proposed: ProposedViewSize(width: contentRect.width, height: contentRect.height))
+                let childRect = alignedRect(size: sz, in: contentRect, alignment: .center)
+                layout(active, in: childRect)
+
+                if hidesBar {
+                    node.tabItemFrames = []
+                } else {
+                    let tabW = rect.width / Double(tabs.count)
+                    node.tabItemFrames = tabs.indices.map { i in
+                        PikiRect(
+                            x: rect.minX + Double(i) * tabW,
+                            y: rect.maxY - barH,
+                            width: tabW,
+                            height: barH
+                        )
+                    }
+                }
+            } else {
+                node.tabItemFrames = []
+            }
+
+        case .sheet(let isFullScreen, _):
+            let cardRect: PikiRect
+            if isFullScreen {
+                cardRect = rect
+            } else {
+                let topInset = min(96.0, rect.height * 0.12)
+                cardRect = PikiRect(
+                    x: rect.minX,
+                    y: rect.minY + topInset,
+                    width: rect.width,
+                    height: max(0, rect.height - topInset)
+                )
+            }
+            node.sheetCardFrame = cardRect
+            let grabberOffset = isFullScreen ? 0.0 : 20.0
+            let innerRect = PikiRect(
+                x: cardRect.minX,
+                y: cardRect.minY + grabberOffset,
+                width: cardRect.width,
+                height: max(0, cardRect.height - grabberOffset)
+            )
+            if let child = node.children.first {
+                let sz = measure(child, proposed: ProposedViewSize(width: innerRect.width, height: innerRect.height))
+                let placed = alignedRect(size: sz, in: innerRect, alignment: .top)
+                layout(child, in: placed)
+            }
+
+        case .alert(let title, let message, let buttons, _):
+            let cardW = min(270.0, max(200.0, rect.width - 48.0))
+            let titleSz = rasterizer.measureText(title, fontFamily: nil, fontSize: 17, weight: .semibold, maxWidth: cardW - 32)
+            let msgSz = message.map {
+                rasterizer.measureText($0, fontFamily: nil, fontSize: 13, weight: .regular, maxWidth: cardW - 32)
+            } ?? .zero
+            let bodyH = 20 + titleSz.height + (msgSz.height > 0 ? 6 + msgSz.height : 0) + 18
+            let buttonRowH = 44.0
+            let buttonsH = buttons.count <= 2 ? buttonRowH : Double(buttons.count) * buttonRowH
+            let totalH = bodyH + buttonsH
+            let cardRect = PikiRect(
+                x: rect.minX + (rect.width - cardW) / 2,
+                y: rect.minY + (rect.height - totalH) / 2,
+                width: cardW,
+                height: totalH
+            )
+            node.sheetCardFrame = cardRect
+            if buttons.count == 2 {
+                let halfW = cardW / 2
+                node.alertButtonFrames = [
+                    PikiRect(x: cardRect.minX, y: cardRect.minY + bodyH, width: halfW, height: buttonRowH),
+                    PikiRect(x: cardRect.minX + halfW, y: cardRect.minY + bodyH, width: halfW, height: buttonRowH),
+                ]
+            } else {
+                node.alertButtonFrames = buttons.indices.map { i in
+                    PikiRect(
+                        x: cardRect.minX,
+                        y: cardRect.minY + bodyH + Double(i) * buttonRowH,
+                        width: cardW,
+                        height: buttonRowH
+                    )
+                }
+            }
+
+        case .padding(let insets):
+            let inner = PikiRect(
+                x: rect.minX + insets.leading,
+                y: rect.minY + insets.top,
+                width: max(0, rect.width - insets.leading - insets.trailing),
+                height: max(0, rect.height - insets.top - insets.bottom)
+            )
+            layoutSingleOrVStack(node.children, in: inner)
+
+        case .frame(_, _, _, _, _, _, _, _, let alignment):
+            let proposed = ProposedViewSize(width: rect.width, height: rect.height)
+            let childSize = measureSingleOrVStack(node.children, proposed: proposed)
+            let childRect = alignedRect(size: childSize, in: rect, alignment: alignment)
+            layoutSingleOrVStack(node.children, in: childRect)
+
+        case .background(let alignment, let bgNode):
+            layoutSingleOrVStack(node.children, in: rect)
+            let bgSize = measure(bgNode, proposed: ProposedViewSize(width: rect.width, height: rect.height))
+            let bgRect = alignedRect(size: bgSize, in: rect, alignment: alignment)
+            layout(bgNode, in: bgRect)
+
+        case .overlay(let alignment, let overlayNode):
+            layoutSingleOrVStack(node.children, in: rect)
+            let ovSize = measure(overlayNode, proposed: ProposedViewSize(width: rect.width, height: rect.height))
+            let ovRect = alignedRect(size: ovSize, in: rect, alignment: alignment)
+            layout(overlayNode, in: ovRect)
+
+        case .geometryReader(let builder):
+            let built = builder(PikiSize(width: rect.width, height: rect.height))
+            node.children = [built]
+            let childSize = measure(built, proposed: ProposedViewSize(width: rect.width, height: rect.height))
+            let childRect = PikiRect(
+                x: rect.minX,
+                y: rect.minY,
+                width: childSize.width,
+                height: childSize.height
+            )
+            layout(built, in: childRect)
+
+        case .button(_, let style, _, _, _, _):
+            let pad = buttonPadding(for: style)
+            let inner = PikiRect(
+                x: rect.minX + pad.leading,
+                y: rect.minY + pad.top,
+                width: max(0, rect.width - pad.leading - pad.trailing),
+                height: max(0, rect.height - pad.top - pad.bottom)
+            )
+            let childSize = measureSingleOrVStack(node.children, proposed: ProposedViewSize(width: inner.width, height: inner.height))
+            let placed = alignedRect(size: childSize, in: inner, alignment: .center)
+            layoutSingleOrVStack(node.children, in: placed)
+
+        case .toggle:
+            let switchW: Double = 51
+            let gap: Double = 12
+            if !node.children.isEmpty {
+                let inner = PikiRect(
+                    x: rect.minX,
+                    y: rect.minY,
+                    width: max(0, rect.width - switchW - gap),
+                    height: rect.height
+                )
+                let childSize = measureSingleOrVStack(node.children, proposed: ProposedViewSize(width: inner.width, height: inner.height))
+                let placed = alignedRect(size: childSize, in: inner, alignment: .leading)
+                layoutSingleOrVStack(node.children, in: placed)
+            }
+
+        case .text, .textField, .divider, .spacer, .color, .linearGradient, .shape, .image:
+            break
+        }
+    }
+
+    // MARK: - Stack Algorithms (SwiftUI Flexibility Distribution)
+
+    private func computeVStackChildSizes(
+        children: [RenderNode],
+        spacing: Double,
+        proposed: ProposedViewSize
+    ) -> [PikiSize] {
+        let count = children.count
+        if count == 0 { return [] }
+        let totalSpacing = Double(max(0, count - 1)) * spacing
+
+        guard let proposedHeight = proposed.height, proposedHeight.isFinite else {
+            return children.map {
+                measure($0, proposed: ProposedViewSize(width: proposed.width, height: nil), axisHint: .vertical)
+            }
+        }
+
+        // Measure flexibility of each child along vertical axis
+        struct ChildFlex {
+            let index: Int
+            let flex: Double
+            let isSpacer: Bool
+        }
+
+        let flexList: [ChildFlex] = children.enumerated().map { (i, child) in
+            if case .spacer = child.kind {
+                return ChildFlex(index: i, flex: Double.greatestFiniteMagnitude, isSpacer: true)
+            }
+            let minH = measure(child, proposed: ProposedViewSize(width: proposed.width, height: 0), axisHint: .vertical).height
+            let maxH = measure(child, proposed: ProposedViewSize(width: proposed.width, height: proposedHeight), axisHint: .vertical).height
+            return ChildFlex(index: i, flex: max(0, maxH - minH), isSpacer: false)
+        }
+
+        // Sort least flexible first (inflexible items measured first, spacers last)
+        let order = flexList.sorted { a, b in
+            if a.flex != b.flex { return a.flex < b.flex }
+            return a.index < b.index
+        }
+
+        var sizes = Array(repeating: PikiSize.zero, count: count)
+        var remainingHeight = max(0, proposedHeight - totalSpacing)
+        var remainingFlexibleCount = order.filter { $0.flex > 0.001 }.count
+
+        for entry in order {
+            let child = children[entry.index]
+            let offerH: Double
+            if entry.flex <= 0.001 {
+                offerH = remainingHeight
+            } else {
+                let denom = max(1, remainingFlexibleCount)
+                offerH = remainingHeight / Double(denom)
+                remainingFlexibleCount -= 1
+            }
+            let sz = measure(child, proposed: ProposedViewSize(width: proposed.width, height: max(0, offerH)), axisHint: .vertical)
+            sizes[entry.index] = sz
+            remainingHeight = max(0, remainingHeight - sz.height)
+        }
+
+        return sizes
+    }
+
+    private func measureVStack(children: [RenderNode], spacing: Double, proposed: ProposedViewSize) -> PikiSize {
+        if children.isEmpty { return .zero }
+        let sizes = computeVStackChildSizes(children: children, spacing: spacing, proposed: proposed)
+        let maxW = sizes.map(\.width).max() ?? 0
+        let sumH = sizes.reduce(0.0) { $0 + $1.height } + Double(max(0, children.count - 1)) * spacing
+        return PikiSize(width: maxW, height: sumH)
+    }
+
+    private func layoutVStack(
+        children: [RenderNode],
+        alignment: PikiHorizontalAlignment,
+        spacing: Double,
+        in rect: PikiRect
+    ) {
+        if children.isEmpty { return }
+        let sizes = computeVStackChildSizes(
+            children: children,
+            spacing: spacing,
+            proposed: ProposedViewSize(width: rect.width, height: rect.height)
+        )
+        let totalH = sizes.reduce(0.0) { $0 + $1.height } + Double(max(0, children.count - 1)) * spacing
+        var y = rect.minY + (rect.height - totalH) / 2
+
+        for (i, child) in children.enumerated() {
+            let sz = sizes[i]
+            let x: Double
+            switch alignment {
+            case .leading:
+                x = rect.minX
+            case .center:
+                x = rect.minX + (rect.width - sz.width) / 2
+            case .trailing:
+                x = rect.maxX - sz.width
+            }
+            layout(child, in: PikiRect(x: x, y: y, width: sz.width, height: sz.height))
+            y += sz.height + spacing
+        }
+    }
+
+    private func computeHStackChildSizes(
+        children: [RenderNode],
+        spacing: Double,
+        proposed: ProposedViewSize
+    ) -> [PikiSize] {
+        let count = children.count
+        if count == 0 { return [] }
+        let totalSpacing = Double(max(0, count - 1)) * spacing
+
+        guard let proposedWidth = proposed.width, proposedWidth.isFinite else {
+            return children.map {
+                measure($0, proposed: ProposedViewSize(width: nil, height: proposed.height), axisHint: .horizontal)
+            }
+        }
+
+        struct ChildFlex {
+            let index: Int
+            let flex: Double
+        }
+
+        let flexList: [ChildFlex] = children.enumerated().map { (i, child) in
+            if case .spacer = child.kind {
+                return ChildFlex(index: i, flex: Double.greatestFiniteMagnitude)
+            }
+            let minW = measure(child, proposed: ProposedViewSize(width: 0, height: proposed.height), axisHint: .horizontal).width
+            let maxW = measure(child, proposed: ProposedViewSize(width: proposedWidth, height: proposed.height), axisHint: .horizontal).width
+            return ChildFlex(index: i, flex: max(0, maxW - minW))
+        }
+
+        let order = flexList.sorted { a, b in
+            if a.flex != b.flex { return a.flex < b.flex }
+            return a.index < b.index
+        }
+
+        var sizes = Array(repeating: PikiSize.zero, count: count)
+        var remainingWidth = max(0, proposedWidth - totalSpacing)
+        var remainingFlexibleCount = order.filter { $0.flex > 0.001 }.count
+
+        for entry in order {
+            let child = children[entry.index]
+            let offerW: Double
+            if entry.flex <= 0.001 {
+                offerW = remainingWidth
+            } else {
+                let denom = max(1, remainingFlexibleCount)
+                offerW = remainingWidth / Double(denom)
+                remainingFlexibleCount -= 1
+            }
+            let sz = measure(child, proposed: ProposedViewSize(width: max(0, offerW), height: proposed.height), axisHint: .horizontal)
+            sizes[entry.index] = sz
+            remainingWidth = max(0, remainingWidth - sz.width)
+        }
+
+        return sizes
+    }
+
+    private func measureHStack(children: [RenderNode], spacing: Double, proposed: ProposedViewSize) -> PikiSize {
+        if children.isEmpty { return .zero }
+        let sizes = computeHStackChildSizes(children: children, spacing: spacing, proposed: proposed)
+        let sumW = sizes.reduce(0.0) { $0 + $1.width } + Double(max(0, children.count - 1)) * spacing
+        let maxH = sizes.map(\.height).max() ?? 0
+        return PikiSize(width: sumW, height: maxH)
+    }
+
+    private func layoutHStack(
+        children: [RenderNode],
+        alignment: PikiVerticalAlignment,
+        spacing: Double,
+        in rect: PikiRect
+    ) {
+        if children.isEmpty { return }
+        let sizes = computeHStackChildSizes(
+            children: children,
+            spacing: spacing,
+            proposed: ProposedViewSize(width: rect.width, height: rect.height)
+        )
+        let totalW = sizes.reduce(0.0) { $0 + $1.width } + Double(max(0, children.count - 1)) * spacing
+        var x = rect.minX + (rect.width - totalW) / 2
+
+        for (i, child) in children.enumerated() {
+            let sz = sizes[i]
+            let y: Double
+            switch alignment {
+            case .top:
+                y = rect.minY
+            case .center:
+                y = rect.minY + (rect.height - sz.height) / 2
+            case .bottom:
+                y = rect.maxY - sz.height
+            }
+            layout(child, in: PikiRect(x: x, y: y, width: sz.width, height: sz.height))
+            x += sz.width + spacing
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func measureSingleOrVStack(_ children: [RenderNode], proposed: ProposedViewSize) -> PikiSize {
+        if children.isEmpty { return .zero }
+        if children.count == 1 {
+            return measure(children[0], proposed: proposed)
+        }
+        return measureVStack(children: children, spacing: Self.defaultStackSpacing, proposed: proposed)
+    }
+
+    private func layoutSingleOrVStack(_ children: [RenderNode], in rect: PikiRect) {
+        if children.isEmpty { return }
+        if children.count == 1 {
+            layout(children[0], in: rect)
+        } else {
+            layoutVStack(children: children, alignment: .center, spacing: Self.defaultStackSpacing, in: rect)
+        }
+    }
+
+    private func computeFrameProposal(
+        proposed: Double?,
+        fixed: Double?,
+        min minVal: Double?,
+        ideal: Double?,
+        max maxVal: Double?
+    ) -> Double? {
+        if let fixed { return fixed }
+        var val = proposed ?? ideal
+        if let v = val {
+            if let minVal { val = max(minVal, v) }
+            if let maxVal, maxVal.isFinite { val = min(maxVal, val ?? v) }
+        }
+        return val
+    }
+
+    private func computeFrameResult(
+        proposed: Double?,
+        child: Double,
+        fixed: Double?,
+        min minVal: Double?,
+        ideal: Double?,
+        max maxVal: Double?
+    ) -> Double {
+        if let fixed { return fixed }
+        var result = child
+        if let maxVal, maxVal == .infinity, let p = proposed, p.isFinite {
+            result = max(result, p)
+        } else if let ideal, proposed == nil {
+            result = ideal
+        }
+        if let minVal {
+            result = max(result, minVal)
+        }
+        if let maxVal, maxVal.isFinite {
+            result = min(result, maxVal)
+        }
+        return result
+    }
+
+    public func alignedRect(size: PikiSize, in container: PikiRect, alignment: PikiAlignment) -> PikiRect {
+        let x: Double
+        switch alignment.horizontal {
+        case .leading:
+            x = container.minX
+        case .center:
+            x = container.minX + (container.width - size.width) / 2
+        case .trailing:
+            x = container.maxX - size.width
+        }
+
+        let y: Double
+        switch alignment.vertical {
+        case .top:
+            y = container.minY
+        case .center:
+            y = container.minY + (container.height - size.height) / 2
+        case .bottom:
+            y = container.maxY - size.height
+        }
+
+        return PikiRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    public func buttonPadding(for style: PikiButtonStyleKind) -> PikiEdgeInsets {
+        switch style {
+        case .plain, .borderless:
+            return PikiEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        case .automatic:
+            return PikiEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        case .bordered:
+            return PikiEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        case .borderedProminent:
+            return PikiEdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16)
+        }
+    }
+}

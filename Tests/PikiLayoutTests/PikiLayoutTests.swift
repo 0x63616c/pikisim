@@ -1,0 +1,271 @@
+import XCTest
+import PikiProtocol
+import PikiRuntime
+import PikiSwiftUI
+
+final class PikiLayoutTests: XCTestCase {
+
+    private func makeTestDevice(width: Double = 300, height: Double = 400) -> DeviceProfile {
+        DeviceProfile(
+            id: "test-device",
+            name: "Test Device",
+            width: width,
+            height: height,
+            scale: 2.0,
+            safeArea: .zero,
+            cornerRadius: 0,
+            hasDynamicIsland: false
+        )
+    }
+
+    private func findById(_ id: String, in tree: SemanticTree) -> SemanticNode? {
+        func walk(_ node: SemanticNode) -> SemanticNode? {
+            if node.identifier == id { return node }
+            for child in node.children {
+                if let found = walk(child) { return found }
+            }
+            return nil
+        }
+        return walk(tree.root)
+    }
+
+    private func assertRect(
+        _ actual: PikiRect?,
+        expected: PikiRect,
+        accuracy: Double = 0.01,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard let actual else {
+            XCTFail("Expected rect \(expected) but node was nil", file: file, line: line)
+            return
+        }
+        XCTAssertEqual(actual.x, expected.x, accuracy: accuracy, "x mismatch", file: file, line: line)
+        XCTAssertEqual(actual.y, expected.y, accuracy: accuracy, "y mismatch", file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: accuracy, "width mismatch", file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: accuracy, "height mismatch", file: file, line: line)
+    }
+
+    // MARK: - VStack
+
+    func testVStackSpacingAndAlignment() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 200),
+            includeDeviceChrome: false
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Color.red.frame(width: 100, height: 40).accessibilityIdentifier("a")
+                Color.green.frame(width: 60, height: 30).accessibilityIdentifier("b")
+                Color.blue.frame(width: 80, height: 20).accessibilityIdentifier("c")
+            }
+            .frame(width: 200, height: 200, alignment: .topLeading)
+        }
+
+        let tree = host.describe()
+        // Total VStack height = 40 + 10 + 30 + 10 + 20 = 110, width = 100
+        // Placed at topLeading of (0,0,200,200) -> VStack frame is (0, 0, 100, 110)
+        assertRect(findById("a", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 100, height: 40))
+        assertRect(findById("b", in: tree)?.frame, expected: PikiRect(x: 0, y: 50, width: 60, height: 30))
+        assertRect(findById("c", in: tree)?.frame, expected: PikiRect(x: 0, y: 90, width: 80, height: 20))
+    }
+
+    func testVStackTrailingAlignment() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 200),
+            includeDeviceChrome: false
+        ) {
+            VStack(alignment: .trailing, spacing: 8) {
+                Color.red.frame(width: 100, height: 40).accessibilityIdentifier("a")
+                Color.blue.frame(width: 40, height: 20).accessibilityIdentifier("b")
+            }
+            .frame(width: 200, height: 200, alignment: .topLeading)
+        }
+
+        let tree = host.describe()
+        // VStack width = 100, height = 68 -> a at x=0, b right-aligned at x=60
+        assertRect(findById("a", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 100, height: 40))
+        assertRect(findById("b", in: tree)?.frame, expected: PikiRect(x: 60, y: 48, width: 40, height: 20))
+    }
+
+    // MARK: - HStack
+
+    func testHStackSpacingAndAlignment() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 100),
+            includeDeviceChrome: false
+        ) {
+            HStack(alignment: .bottom, spacing: 12) {
+                Color.red.frame(width: 50, height: 60).accessibilityIdentifier("left")
+                Color.blue.frame(width: 40, height: 20).accessibilityIdentifier("right")
+            }
+            .frame(width: 300, height: 100, alignment: .topLeading)
+        }
+
+        let tree = host.describe()
+        // HStack size = (50 + 12 + 40 = 102, height = 60) at (0,0)
+        // Bottom aligned: left y=0 (h=60), right y=40 (h=20)
+        assertRect(findById("left", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 50, height: 60))
+        assertRect(findById("right", in: tree)?.frame, expected: PikiRect(x: 62, y: 40, width: 40, height: 20))
+    }
+
+    // MARK: - Spacer Distribution
+
+    func testVStackSpacerFlexDistribution() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 300),
+            includeDeviceChrome: false
+        ) {
+            VStack(spacing: 10) {
+                Color.red.frame(width: 100, height: 40).accessibilityIdentifier("top")
+                Spacer()
+                Color.blue.frame(width: 100, height: 60).accessibilityIdentifier("bottom")
+            }
+            .frame(width: 200, height: 300)
+        }
+
+        let tree = host.describe()
+        // Total height = 300, total spacing = 20 (3 children), fixed = 40 + 60 = 100, Spacer = 180
+        // top: y = 0..40, spacer: y = 50..230, bottom: y = 240..300
+        // VStack centered horizontally in 200 (stack width = 100 -> x = 50)
+        assertRect(findById("top", in: tree)?.frame, expected: PikiRect(x: 50, y: 0, width: 100, height: 40))
+        assertRect(findById("bottom", in: tree)?.frame, expected: PikiRect(x: 50, y: 240, width: 100, height: 60))
+    }
+
+    func testHStackTwoSpacersEqualDistribution() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 100),
+            includeDeviceChrome: false
+        ) {
+            HStack(spacing: 0) {
+                Spacer()
+                Color.red.frame(width: 100, height: 40).accessibilityIdentifier("mid")
+                Spacer()
+            }
+            .frame(width: 300, height: 100)
+        }
+
+        let tree = host.describe()
+        // Remaining width = 200 split evenly -> 100 left, 100 mid, 100 right
+        // Centered vertically in 100 -> y = 30
+        assertRect(findById("mid", in: tree)?.frame, expected: PikiRect(x: 100, y: 30, width: 100, height: 40))
+    }
+
+    // MARK: - ZStack
+
+    func testZStackAlignments() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 200),
+            includeDeviceChrome: false
+        ) {
+            ZStack(alignment: .bottomTrailing) {
+                Color.gray.frame(width: 200, height: 200).accessibilityIdentifier("bg")
+                Color.red.frame(width: 50, height: 30).accessibilityIdentifier("badge")
+            }
+        }
+
+        let tree = host.describe()
+        assertRect(findById("bg", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 200, height: 200))
+        assertRect(findById("badge", in: tree)?.frame, expected: PikiRect(x: 150, y: 170, width: 50, height: 30))
+    }
+
+    // MARK: - Padding & Frame
+
+    func testPaddingAndFixedFrame() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 200),
+            includeDeviceChrome: false
+        ) {
+            Color.blue
+                .accessibilityIdentifier("inner")
+                .padding(EdgeInsets(top: 10, leading: 20, bottom: 30, trailing: 40))
+                .frame(width: 200, height: 200)
+        }
+
+        let tree = host.describe()
+        // Inner width = 200 - 20 - 40 = 140, height = 200 - 10 - 30 = 160
+        assertRect(findById("inner", in: tree)?.frame, expected: PikiRect(x: 20, y: 10, width: 140, height: 160))
+    }
+
+    func testFlexibleMaxWidthFrame() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 200),
+            includeDeviceChrome: false
+        ) {
+            Color.green
+                .frame(width: 80, height: 40)
+                .accessibilityIdentifier("child")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(width: 300, height: 200, alignment: .top)
+        }
+
+        let tree = host.describe()
+        // Outer maxWidth:.infinity expands to 300, child(80x40) aligned trailing -> x=220, y=0
+        assertRect(findById("child", in: tree)?.frame, expected: PikiRect(x: 220, y: 0, width: 80, height: 40))
+    }
+
+    // MARK: - GeometryReader
+
+    func testGeometryReaderMeasuresContainerAndPositionsTopLeading() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 320, height: 200),
+            includeDeviceChrome: false
+        ) {
+            GeometryReader { proxy in
+                Color.purple
+                    .frame(width: proxy.size.width / 2, height: proxy.size.height / 4)
+                    .accessibilityIdentifier("quarter")
+            }
+            .frame(width: 320, height: 200)
+        }
+
+        let tree = host.describe()
+        assertRect(findById("quarter", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 160, height: 50))
+    }
+
+    // MARK: - ScrollView Clipping & Scrolling
+
+    func testScrollViewClippingAndScrollOffsetClamping() throws {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 150),
+            includeDeviceChrome: false
+        ) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.red.frame(width: 200, height: 100).accessibilityIdentifier("row0")
+                    Color.green.frame(width: 200, height: 100).accessibilityIdentifier("row1")
+                    Color.blue.frame(width: 200, height: 100).accessibilityIdentifier("row2")
+                    Color.orange.frame(width: 200, height: 100).accessibilityIdentifier("row3")
+                }
+            }
+            .accessibilityIdentifier("scroller")
+            .frame(width: 200, height: 150)
+        }
+
+        let initial = host.describe()
+        assertRect(findById("scroller", in: initial)?.frame, expected: PikiRect(x: 0, y: 0, width: 200, height: 150))
+        assertRect(findById("row0", in: initial)?.frame, expected: PikiRect(x: 0, y: 0, width: 200, height: 100))
+        assertRect(findById("row2", in: initial)?.frame, expected: PikiRect(x: 0, y: 200, width: 200, height: 100))
+
+        // Verify DisplayList emits pushClip for ScrollView viewport
+        let dl = host.displayList()
+        let hasClip = dl.commands.contains { cmd in
+            if case .pushClip(let rect, _) = cmd {
+                return rect == PikiRect(x: 0, y: 0, width: 200, height: 150)
+            }
+            return false
+        }
+        XCTAssertTrue(hasClip, "ScrollView must emit pushClip matching its viewport frame")
+
+        // Scroll down by 120pt -> row0 moves to y = -120, row2 moves to y = 80
+        try host.scroll(ref: "scroller", dx: 0, dy: 120)
+        let scrolled = host.describe()
+        assertRect(findById("row0", in: scrolled)?.frame, expected: PikiRect(x: 0, y: -120, width: 200, height: 100))
+        assertRect(findById("row2", in: scrolled)?.frame, expected: PikiRect(x: 0, y: 80, width: 200, height: 100))
+
+        // Scroll past end (content height = 400, viewport = 150 -> max offset = 250)
+        try host.scroll(ref: "scroller", dx: 0, dy: 999)
+        let clamped = host.describe()
+        assertRect(findById("row0", in: clamped)?.frame, expected: PikiRect(x: 0, y: -250, width: 200, height: 100))
+        assertRect(findById("row3", in: clamped)?.frame, expected: PikiRect(x: 0, y: 50, width: 200, height: 100))
+    }
+}

@@ -1,0 +1,12 @@
+.DS_Store
+/.build
+/.swiftpm
+/Packages
+xcuserdata/
+DerivedData/
+*.xcodeproj
+.piki/
+*.png
+!Tests/**/Fixtures/*.png
+!docs/**/*.png
+!Examples/**/*.png

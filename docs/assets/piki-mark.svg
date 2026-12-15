@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0B0B0E"/>
+  <!-- Left alabaster monolith with geometric inner notch -->
+  <path d="M18 16 C18 14.3 19.3 13 21 13 H29 C30.7 13 32 14.3 32 16 V22 H24.5 L32 29.5 V48 C32 49.7 30.7 51 29 51 H21 C19.3 51 18 49.7 18 48 V16 Z" fill="#FAF9F6"/>
+  <!-- Right chamfered alabaster wedge -->
+  <path d="M32 35 C32 33.3 33.3 32 35 32 H47 V36 L35 51 H32 V35 Z" fill="#FAF9F6"/>
+  <!-- Matte Swiss vermilion precision circle -->
+  <circle cx="40" cy="22.5" r="8.8" fill="#FF5A36"/>
+</svg>

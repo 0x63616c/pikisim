@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Piki — iOS Simulator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230B0B0E'/%3E%3Cpath d='M18 16 C18 14.3 19.3 13 21 13 H29 C30.7 13 32 14.3 32 16 V22 H24.5 L32 29.5 V48 C32 49.7 30.7 51 29 51 H21 C19.3 51 18 49.7 18 48 V16 Z' fill='%23FAF9F6'/%3E%3Cpath d='M32 35 C32 33.3 33.3 32 35 32 H47 V36 L35 51 H32 V35 Z' fill='%23FAF9F6'/%3E%3Ccircle cx='40' cy='22.5' r='8.8' fill='%23FF5A36'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true" style="background:#0b0b0e;border:1px solid var(--border-strong);padding:0;overflow:hidden;">
+            <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
+              <path d="M18 16 C18 14.3 19.3 13 21 13 H29 C30.7 13 32 14.3 32 16 V22 H24.5 L32 29.5 V48 C32 49.7 30.7 51 29 51 H21 C19.3 51 18 49.7 18 48 V16 Z" fill="#FAF9F6"/>
+              <path d="M32 35 C32 33.3 33.3 32 35 32 H47 V36 L35 51 H32 V35 Z" fill="#FAF9F6"/>
+              <circle cx="40" cy="22.5" r="8.8" fill="#FF5A36"/>
+            </svg>
+          </span>
+          <span>Piki</span>
+        </div>
+
+        <span class="divider-v" aria-hidden="true"></span>
+
+        <span id="simCountBadge" class="count-badge" title="Active simulators">0</span>
+        <nav id="simSwitcher" class="sim-switcher" aria-label="Running simulators"></nav>
+      </div>
+
+      <div class="topbar-right">
+        <div class="segmented" role="group" aria-label="View mode">
+          <button id="btnViewSingle" class="active" type="button">Single</button>
+          <button id="btnViewAll" type="button">All Sims</button>
+        </div>
+
+        <div class="status-pill" id="liveStatusPill" role="status" aria-live="polite">
+          <span class="status-dot" id="liveStatusDot"></span>
+          <span id="liveStatusText">Live</span>
+        </div>
+
+        <button id="btnToggleInspector" class="icon-btn active" type="button" title="Toggle Inspector" aria-label="Toggle Inspector" aria-pressed="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="15" y1="3" x2="15" y2="21" />
+          </svg>
+        </button>
+
+        <button id="btnThemeToggle" class="icon-btn" type="button" title="Toggle Light / Dark theme" aria-label="Toggle Light / Dark theme">
+          <svg id="iconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg id="iconMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <main id="stage" class="stage">
+        <div id="simsGrid" class="sims-grid"></div>
+      </main>
+
+      <aside id="inspector" class="inspector" aria-label="Simulator Inspector">
+        <div class="inspector-header">
+          <div class="segmented inspector-tabs" role="tablist" aria-label="Inspector sections">
+            <button data-tab="tree" class="active" type="button" role="tab" aria-selected="true">Tree</button>
+            <button data-tab="device" type="button" role="tab" aria-selected="false">Device</button>
+            <button data-tab="logs" type="button" role="tab" aria-selected="false">
+              <span>Logs</span>
+              <span id="logsBadge" class="tab-badge" hidden>0</span>
+            </button>
+            <button data-tab="network" type="button" role="tab" aria-selected="false">
+              <span>Network</span>
+              <span id="networkBadge" class="tab-badge" hidden>0</span>
+            </button>
+          </div>
+        </div>
+        <div id="inspectorBody" class="inspector-body" role="tabpanel"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>window.__PIKI_INITIAL_FOCUSED_SIM__ = __INITIAL_FOCUSED_SIM__;</script>
+  <script src="/renderer.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+module CPikiRaster {
+    header "piki_raster.h"
+    export *
+}

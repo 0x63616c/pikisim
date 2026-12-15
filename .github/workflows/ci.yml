@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux (Swift 6.3)
+    runs-on: ubuntu-latest
+    container:
+      image: swift:6.3-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SQLite & Fonts
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libsqlite3-dev fonts-dejavu-core
+      - name: Build piki CLI
+        run: swift build --product piki
+      - name: Run full test suite (Unit, Layout, Runtime, Raster, WebUI, Build, E2E)
+        run: swift test
+
+  macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build piki CLI
+        run: swift build --product piki
+      - name: Run full test suite
+        run: swift test
