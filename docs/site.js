@@ -2,352 +2,538 @@
   'use strict';
 
   // =========================================================================
-  // 1. Theme Switcher (Dark / Light)
+  // 1. Utility: Smooth Number Tweening (`easeOutExpo`)
+  // =========================================================================
+  function animateNumber(el, from, to, durationMs, formatter) {
+    if (!el) return;
+    const start = performance.now();
+    function tick(now) {
+      const elapsed = now - start;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      const val = from + (to - from) * eased;
+      el.textContent = formatter ? formatter(val) : String(Math.round(val));
+      if (t < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // =========================================================================
+  // 2. Theme Switcher (Dark / Light) + Smart Hero Slide Sync
   // =========================================================================
   const root = document.documentElement;
   const themeBtn = document.getElementById('themeToggle');
   const iconSun = document.getElementById('themeIconSun');
   const iconMoon = document.getElementById('themeIconMoon');
+  let userPickedHeroSlide = false;
 
-  function setTheme(next) {
+  function setTheme(next, manualToggle = false) {
     const theme = next === 'light' ? 'light' : 'dark';
     root.setAttribute('data-theme', theme);
-    try {
-      localStorage.setItem('pikisim-site-theme', theme);
-    } catch (_) {}
+    try { localStorage.setItem('piki-theme', theme); } catch (_) {}
     if (iconSun && iconMoon) {
       iconSun.style.display = theme === 'dark' ? 'block' : 'none';
       iconMoon.style.display = theme === 'light' ? 'block' : 'none';
     }
+    if (manualToggle && !userPickedHeroSlide) {
+      activateHeroSlide(theme === 'light' ? 'light' : 'fleet');
+    }
+    requestAnimationFrame(syncAllGliders);
   }
 
   let savedTheme = 'dark';
-  try {
-    savedTheme = localStorage.getItem('pikisim-site-theme') || 'dark';
-  } catch (_) {}
-  setTheme(savedTheme);
+  try { savedTheme = localStorage.getItem('piki-theme') || 'dark'; } catch (_) {}
+  setTheme(savedTheme, false);
 
   if (themeBtn) {
     themeBtn.addEventListener('click', () => {
-      const cur = root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-      setTheme(cur === 'dark' ? 'light' : 'dark');
+      setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark', true);
     });
   }
 
   // =========================================================================
-  // 2. Hero CLI Copy Pill
+  // 3. Spring Blur-Flip Rotating Hero Taglines
   // =========================================================================
-  const heroCopyBtn = document.getElementById('heroCopyCli');
-  if (heroCopyBtn) {
-    heroCopyBtn.addEventListener('click', async () => {
-      const cmd = heroCopyBtn.getAttribute('data-copy') || 'curl -fsSL https://pikisim.dev/install.sh | sh';
-      const tag = heroCopyBtn.querySelector('.copy-tag');
-      try {
-        await navigator.clipboard.writeText(cmd);
-      } catch (_) {}
-      heroCopyBtn.classList.add('copied');
-      if (tag) tag.textContent = 'Copied!';
-      setTimeout(() => {
-        heroCopyBtn.classList.remove('copied');
-        if (tag) tag.textContent = 'Copy';
-      }, 1800);
+  const taglineStage = document.getElementById('taglineStage');
+  const phrases = Array.from(document.querySelectorAll('.tagline-phrase'));
+  const pips = Array.from(document.querySelectorAll('.tagline-pip'));
+  let phraseIdx = 0;
+  let taglineTimer = null;
+
+  function goToTagline(nextIdx) {
+    if (!phrases.length) return;
+    const targetIdx = ((nextIdx % phrases.length) + phrases.length) % phrases.length;
+    if (targetIdx === phraseIdx) return;
+
+    const prevEl = phrases[phraseIdx];
+    const nextEl = phrases[targetIdx];
+    phraseIdx = targetIdx;
+
+    prevEl.classList.remove('is-active');
+    prevEl.classList.add('is-exiting');
+    setTimeout(() => {
+      prevEl.classList.remove('is-exiting');
+    }, 520);
+
+    nextEl.classList.remove('is-exiting');
+    nextEl.classList.add('is-active');
+
+    pips.forEach((p, idx) => p.classList.toggle('active', idx === phraseIdx));
+  }
+
+  function startTaglineRotation() {
+    if (taglineTimer) clearInterval(taglineTimer);
+    taglineTimer = setInterval(() => {
+      goToTagline(phraseIdx + 1);
+    }, 2900);
+  }
+
+  if (taglineStage) {
+    taglineStage.addEventListener('click', () => {
+      goToTagline(phraseIdx + 1);
+      startTaglineRotation();
     });
   }
 
-  // =========================================================================
-  // 3. Hero Product UI Showcase Tabs
-  // =========================================================================
-  const showcaseTabs = Array.from(document.querySelectorAll('[data-showcase-tab]'));
-  const showcaseShots = Array.from(document.querySelectorAll('[data-showcase-shot]'));
-  const showcaseUrl = document.getElementById('showcaseUrlText');
-  const showcaseCaption = document.getElementById('showcaseCaptionText');
-  const showcaseMeta = document.getElementById('showcaseMetaPill');
+  pips.forEach((pip) => {
+    pip.addEventListener('click', () => {
+      const idx = Number(pip.getAttribute('data-pip-idx') || 0);
+      goToTagline(idx);
+      startTaglineRotation();
+    });
+  });
 
-  const SHOWCASE_META = {
-    fleet: {
-      url: 'cloud.pikisim.dev/org/acme/fleet/pr-418',
-      caption: '<strong>Multi-Agent Fleet Overview</strong> — Inspect 20+ isolated iOS sandboxes side-by-side with live @e1…@eN accessibility trees, OSLog streams, and URLSession capture.',
-      pill: '3 Active Sims · 146 MB Total RAM'
-    },
-    duo: {
-      url: 'cloud.pikisim.dev/org/acme/sim/agent-duo?tab=device',
-      caption: '<strong>iPhone Duo Foldable &amp; Hardware Inspector</strong> — Unfold between Outside (466×678pt) and Inside (951×669pt), toggle Dark/Light appearance, or simulate offline mode in < 16ms.',
-      pill: 'iPhone Duo (Inside) · 951×669pt'
-    },
-    light: {
-      url: 'cloud.pikisim.dev/org/acme/sim/agent-todo?theme=light',
-      caption: '<strong>Deterministic Semantic Accessibility Tree</strong> — Every SwiftUI &amp; UIKit control exposes stable @ref handles and exact point geometry for zero-hallucination AI agents.',
-      pill: 'Light Theme · 34 Semantic Nodes'
-    }
-  };
+  startTaglineRotation();
 
-  showcaseTabs.forEach((btn) => {
+  // =========================================================================
+  // 4. Spring Sliding-Pill Tab Gliders
+  // =========================================================================
+  function syncGlider(groupEl) {
+    if (!groupEl) return;
+    const glider = groupEl.querySelector('.tab-glider');
+    const active = groupEl.querySelector('.glide-btn.active');
+    if (!glider || !active) return;
+    glider.style.width = `${active.offsetWidth}px`;
+    glider.style.transform = `translateX(${active.offsetLeft}px)`;
+  }
+
+  function syncAllGliders() {
+    document.querySelectorAll('.glide-tabs').forEach(syncGlider);
+  }
+
+  window.addEventListener('resize', syncAllGliders);
+  window.addEventListener('load', syncAllGliders);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncAllGliders);
+  }
+  requestAnimationFrame(syncAllGliders);
+
+  // =========================================================================
+  // 5. Hero Product Cinema Stage Switcher
+  // =========================================================================
+  const heroGroup = document.querySelector('[data-glider-group="hero"]');
+  const stageBtns = Array.from(document.querySelectorAll('[data-stage-target]'));
+  const stageSlides = Array.from(document.querySelectorAll('[data-stage-slide]'));
+
+  function activateHeroSlide(target) {
+    stageBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-stage-target') === target));
+    syncGlider(heroGroup);
+    stageSlides.forEach((slide) => {
+      slide.classList.toggle('active', slide.getAttribute('data-stage-slide') === target);
+    });
+  }
+
+  stageBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-showcase-tab');
-      showcaseTabs.forEach((b) => {
-        const active = b === btn;
-        b.classList.toggle('active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-      showcaseShots.forEach((img) => {
-        img.classList.toggle('active', img.getAttribute('data-showcase-shot') === key);
-      });
-      const info = SHOWCASE_META[key];
-      if (info) {
-        if (showcaseUrl) showcaseUrl.textContent = info.url;
-        if (showcaseCaption) showcaseCaption.innerHTML = info.caption;
-        if (showcaseMeta) showcaseMeta.textContent = info.pill;
-      }
+      userPickedHeroSlide = true;
+      activateHeroSlide(btn.getAttribute('data-stage-target'));
     });
   });
 
   // =========================================================================
-  // 4. Interactive Agent Control Plane Playground
+  // 6. Scroll-Reveal Choreography, Count-Up Proof Numbers & Cold-Boot Race
   // =========================================================================
-  const cmdChips = Array.from(document.querySelectorAll('[data-play-cmd]'));
-  const termOutput = document.getElementById('playTerminalBody');
-  const simFrame = document.getElementById('playHardwareFrame');
-  const simImg = document.getElementById('playScreenImg');
-  const simDeviceLabel = document.getElementById('playDeviceLabel');
-  const simRamLabel = document.getElementById('playRamLabel');
-  const simFooterLeft = document.getElementById('playFooterLeft');
-  const simFooterRight = document.getElementById('playFooterRight');
+  const proofMetrics = document.getElementById('proofMetrics');
+  const raceWidget = document.getElementById('raceWidget');
+  const replayRaceBtn = document.getElementById('replayRaceBtn');
+  const macRaceTimer = document.getElementById('macRaceTimer');
+  const pikiRaceTimer = document.getElementById('pikiRaceTimer');
 
-  const PLAY_SCENES = {
-    boot: {
+  function runProofCountUp() {
+    document.querySelectorAll('.count-num').forEach((el) => {
+      const target = Number(el.getAttribute('data-count-to') || 0);
+      animateNumber(el, 0, target, 1150, (v) => String(Math.round(v)));
+    });
+  }
+
+  function runRace() {
+    if (!raceWidget) return;
+    raceWidget.classList.remove('running');
+    void raceWidget.offsetWidth;
+    requestAnimationFrame(() => {
+      raceWidget.classList.add('running');
+      animateNumber(pikiRaceTimer, 0, 0.78, 440, (v) => `${v.toFixed(2)}s boot · 50 MB`);
+      animateNumber(macRaceTimer, 2.5, 35.0, 3400, (v) => `${v.toFixed(1)}s boot · 4.2 GB`);
+    });
+  }
+
+  if (replayRaceBtn) {
+    replayRaceBtn.addEventListener('click', runRace);
+  }
+
+  if ('IntersectionObserver' in window) {
+    const revealObs = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            revealObs.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12 }
+    );
+    document.querySelectorAll('.reveal:not(.is-visible)').forEach((el) => revealObs.observe(el));
+
+    if (proofMetrics) {
+      const countObs = new IntersectionObserver(
+        (entries) => {
+          if (entries[0] && entries[0].isIntersecting) {
+            runProofCountUp();
+            countObs.disconnect();
+          }
+        },
+        { threshold: 0.3 }
+      );
+      countObs.observe(proofMetrics);
+    }
+
+    if (raceWidget) {
+      const raceObs = new IntersectionObserver(
+        (entries) => {
+          if (entries[0] && entries[0].isIntersecting) {
+            runRace();
+            raceObs.disconnect();
+          }
+        },
+        { threshold: 0.35 }
+      );
+      raceObs.observe(raceWidget);
+    }
+  } else {
+    document.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-visible'));
+    runRace();
+  }
+
+  // =========================================================================
+  // 7. Cursor-Tracked Radial Spotlight Cards
+  // =========================================================================
+  document.querySelectorAll('[data-spotlight]').forEach((card) => {
+    card.addEventListener('pointermove', (e) => {
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+      card.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    });
+  });
+
+  // =========================================================================
+  // 8. Hero CLI Copy Pill (SVG Icon Morph)
+  // =========================================================================
+  const heroCopyBtn = document.getElementById('heroCopyBtn');
+  const copySvg = document.getElementById('copySvg');
+  const checkSvg = document.getElementById('checkSvg');
+
+  if (heroCopyBtn) {
+    heroCopyBtn.addEventListener('click', async () => {
+      const cmd = heroCopyBtn.getAttribute('data-copy') || 'git clone https://github.com/0x63616c/pikisim.git && cd pikisim && ./scripts/install.sh';
+      try { await navigator.clipboard.writeText(cmd); } catch (_) {}
+      heroCopyBtn.classList.add('copied');
+      if (copySvg) copySvg.style.display = 'none';
+      if (checkSvg) checkSvg.style.display = 'block';
+      setTimeout(() => {
+        heroCopyBtn.classList.remove('copied');
+        if (copySvg) copySvg.style.display = 'block';
+        if (checkSvg) checkSvg.style.display = 'none';
+      }, 1700);
+    });
+  }
+
+  // =========================================================================
+  // 9. Interactive iOS Playground — Real CLI Socket Stream & Auto-Demo
+  // =========================================================================
+  const VIEW_ORDER = ['welcome', 'signin', 'studio', 'duo'];
+  const VIEW_META = {
+    welcome: {
       duo: false,
-      img: './assets/kanso-welcome.png',
-      alt: 'KansoApp Welcome screen rendered natively by Pikisim',
-      device: 'iPhone 16 Pro · 402×874 @2x',
-      ram: '48 MB RAM · 640ms boot',
-      footerLeft: 'App: Examples/KansoApp (Pure SwiftUI)',
-      footerRight: 'Vector SVGs + Custom ButtonStyle loaded',
-      terminal: `<span class="term-prompt">$</span> <span class="term-cmd">piki open Examples/KansoApp --device iphone-16-pro</span>
-<span class="term-dim">▸ Compiling KansoApp against clean-room Piki SDK...</span>
-<span class="term-dim">▸ Rasterizing .xcassets vector SVGs (4× supersampled) &amp; TrueType fonts...</span>
-<span class="term-ok">✓ Sandbox kanso-01 booted on Linux x86_64 in 640ms (48.2 MB RSS)</span>
-
-<span class="term-prompt">$</span> <span class="term-cmd">piki describe --sim kanso-01</span>
-Device: iPhone 16 Pro (402x874 @2x, dark) rev=1
-<span class="term-ref">@e1</span> [app] "KansoApp" (0,0 402x874)
-  <span class="term-ref">@e3</span> [image] "KansoMark.svg" (167,246 68x68)
-  <span class="term-ref">@e4</span> [text] "Welcome to Kanso" (74,334 254x38)
-  <span class="term-ref">@e7</span> [button] "Get Started" id=welcome-continue-btn (24,698 354x50)`
+      spec: 'iPhone 16 Pro · 402×874 @2x',
+      defaultCmd: '$ piki open Examples/KansoApp',
+      defaultLat: '2.1ms',
+      defaultRes: '✓ WelcomeView · 16 @ref nodes'
     },
     signin: {
       duo: false,
-      img: './assets/kanso-signin.png',
-      alt: 'KansoApp Sign In screen rendered natively by Pikisim',
-      device: 'iPhone 16 Pro · 402×874 @2x',
-      ram: '49 MB RAM · rev=2',
-      footerLeft: 'Action: piki tap @e7 → Sign In flow',
-      footerRight: '11 interactive @ref nodes ready',
-      terminal: `<span class="term-prompt">$</span> <span class="term-cmd">piki tap welcome-continue-btn --sim kanso-01</span>
-<span class="term-ok">✓ Tapped button "Get Started" (201, 723) → rev=2 (3.8ms)</span>
-
-<span class="term-prompt">$</span> <span class="term-cmd">piki describe --sim kanso-01</span>
-Device: iPhone 16 Pro (402x874 @2x, dark) rev=2
-<span class="term-ref">@e1</span> [app] "KansoApp" (0,0 402x874)
-  <span class="term-ref">@e2</span> [button] "Back" id=signin-back-btn (24,70 40x24)
-  <span class="term-ref">@e5</span> [textField] placeholder="you@studio.dev" id=email-field (24,234 354x44)
-  <span class="term-ref">@e7</span> [secureField] "Enter your password" id=password-field (24,322 354x44)
-  <span class="term-ref">@e9</span> [button] "Sign in" id=signin-submit-btn (24,424 354x50)
-  <span class="term-ref">@e11</span> [button] "Continue with Passkey" id=signin-passkey-btn (24,536 354x48)`
+      spec: 'iPhone 16 Pro · 402×874 @2x',
+      defaultCmd: '$ piki tap @e9  # "Get Started"',
+      defaultLat: '3.4ms',
+      defaultRes: '✓ Pushed SignInView · rev=2'
     },
-    unfold: {
-      duo: true,
-      img: './assets/kanso-duo-inside.png',
-      alt: 'KansoApp Studio unfolded on iPhone Duo Inside display',
-      device: 'iPhone Duo (Inside) · 951×669 @2x',
-      ram: '52 MB RAM · Unfolded live',
-      footerLeft: 'Geometry: 466×678pt → 951×669pt (onGeometryChange)',
-      footerRight: 'Retina PNG captured in 11ms',
-      terminal: `<span class="term-prompt">$</span> <span class="term-cmd">piki device unfold --sim kanso-01</span>
-<span class="term-ok">✓ Switched preset → iphone-duo-inside (951×669pt, dark, landscape)</span>
-<span class="term-dim">▸ Dispatched post-layout onGeometryChange &amp; re-reconciled SwiftUI tree in 3.1ms</span>
-
-<span class="term-prompt">$</span> <span class="term-cmd">piki screenshot kanso-duo.png --sim kanso-01</span>
-<span class="term-ok">✓ Saved 1902×1338 Retina PNG (173 KB) via headless PikiRaster (no GPU required)</span>`
-    },
-    fleet: {
+    studio: {
       duo: false,
-      img: './assets/todo-app.png',
-      alt: 'TodoApp running inside a parallel Pikisim agent sandbox',
-      device: 'Fleet Shard #08 · iPhone 16 Pro',
-      ram: '12 Sims · 588 MB Total',
-      footerLeft: 'CI Suite: All tests green on Ubuntu 24.04',
-      footerRight: 'Web Dashboard: localhost:4242',
-      terminal: `<span class="term-prompt">$</span> <span class="term-cmd">piki test MyApp.xcodeproj --json</span>
-<span class="term-dim">▸ Staging local SwiftPM targets (zero repo edits)...</span>
-<span class="term-ok">✓ CoreTime         (34 tests)   passed in 1.2s</span>
-<span class="term-ok">✓ MediaKit         (36 tests)   passed in 1.4s</span>
-<span class="term-ok">✓ SyncEngine+GRDB  (193 tests)  passed in 2.6s</span>
-<span class="term-ok">✓ AuthKit+Crypto   (444 tests)  passed in 2.1s</span>
-<span class="term-ok">✓ NavigationKit    (173 tests)  passed in 1.8s</span>
-
-<span class="term-ok">Done: 880 passed, 0 failed on Linux x86_64/arm64 (no macOS runner)</span>`
+      spec: 'iPhone 16 Pro · 402×874 @2x',
+      defaultCmd: '$ piki tap @e9  # "Sign in"',
+      defaultLat: '2.8ms',
+      defaultRes: '✓ FocusStudioView · 4 sessions'
+    },
+    duo: {
+      duo: true,
+      spec: 'iPhone Duo (Inside) · 951×669 @2x',
+      defaultCmd: '$ piki device unfold',
+      defaultLat: '3.1ms',
+      defaultRes: '✓ Unfolded 951×669pt via onGeometryChange'
     }
   };
 
-  cmdChips.forEach((chip) => {
-    chip.addEventListener('click', () => {
-      const key = chip.getAttribute('data-play-cmd');
-      const scene = PLAY_SCENES[key];
-      if (!scene) return;
-      cmdChips.forEach((c) => c.classList.toggle('active', c === chip));
-      if (termOutput) termOutput.innerHTML = scene.terminal;
-      if (simFrame) simFrame.classList.toggle('duo-mode', scene.duo);
-      if (simImg) {
-        simImg.src = scene.img;
-        simImg.alt = scene.alt;
+  const phoneGroup = document.querySelector('[data-glider-group="phone"]');
+  const phoneBtns = Array.from(document.querySelectorAll('[data-phone-view]'));
+  const iosDevice = document.getElementById('iosDevice');
+  const iosScreen = document.getElementById('iosScreen');
+  const iosViews = Array.from(document.querySelectorAll('.ios-view'));
+  const deviceSpecBadge = document.getElementById('deviceSpecBadge');
+  const consoleFeed = document.getElementById('consoleFeed');
+  const playgroundCard = document.getElementById('playgroundCard');
+  const autoplayBtn = document.getElementById('autoplayBtn');
+  const autoplayLabel = document.getElementById('autoplayLabel');
+
+  let currentView = 'welcome';
+
+  function pushConsoleLog(cmd, lat, res) {
+    if (!consoleFeed) return;
+    const item = document.createElement('div');
+    item.className = 'feed-entry';
+    item.innerHTML = `<div class="feed-top"><span class="feed-cmd"></span><span class="feed-lat"></span></div><div class="feed-res"></div>`;
+    item.querySelector('.feed-cmd').textContent = cmd;
+    item.querySelector('.feed-lat').textContent = lat;
+    item.querySelector('.feed-res').textContent = res;
+    consoleFeed.appendChild(item);
+    while (consoleFeed.children.length > 4) {
+      consoleFeed.removeChild(consoleFeed.firstElementChild);
+    }
+    consoleFeed.scrollTop = consoleFeed.scrollHeight;
+  }
+
+  function spawnTapRipple(targetEl) {
+    if (!iosScreen || !targetEl) return;
+    const screenRect = iosScreen.getBoundingClientRect();
+    const tRect = targetEl.getBoundingClientRect();
+    if (screenRect.width === 0) return;
+
+    const ripple = document.createElement('span');
+    ripple.className = 'tap-ripple';
+    ripple.style.left = `${tRect.left - screenRect.left + tRect.width / 2}px`;
+    ripple.style.top = `${tRect.top - screenRect.top + tRect.height / 2}px`;
+    iosScreen.appendChild(ripple);
+    setTimeout(() => ripple.remove(), 540);
+  }
+
+  function navigatePhone(nextId, customCmd) {
+    const meta = VIEW_META[nextId];
+    if (!meta || nextId === currentView) return;
+
+    const prevIdx = VIEW_ORDER.indexOf(currentView);
+    const nextIdx = VIEW_ORDER.indexOf(nextId);
+    const wasDuo = VIEW_META[currentView]?.duo;
+    currentView = nextId;
+
+    phoneBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-phone-view') === nextId));
+    syncGlider(phoneGroup);
+
+    if (iosDevice) {
+      iosDevice.classList.toggle('is-duo', meta.duo);
+      if (wasDuo !== meta.duo) {
+        iosDevice.classList.remove('sheen-sweep');
+        void iosDevice.offsetWidth;
+        iosDevice.classList.add('sheen-sweep');
       }
-      if (simDeviceLabel) simDeviceLabel.textContent = scene.device;
-      if (simRamLabel) simRamLabel.textContent = scene.ram;
-      if (simFooterLeft) simFooterLeft.textContent = scene.footerLeft;
-      if (simFooterRight) simFooterRight.textContent = scene.footerRight;
+    }
+
+    if (deviceSpecBadge) deviceSpecBadge.textContent = meta.spec;
+
+    iosViews.forEach((view) => {
+      const id = view.getAttribute('data-view-id');
+      const idx = VIEW_ORDER.indexOf(id);
+      const isActive = id === nextId;
+      view.classList.toggle('active', isActive);
+      view.classList.toggle('prev-stack', !isActive && idx < nextIdx);
+      if (!isActive && idx > nextIdx && prevIdx > nextIdx) {
+        view.classList.remove('prev-stack');
+      }
+    });
+
+    pushConsoleLog(customCmd || meta.defaultCmd, meta.defaultLat, meta.defaultRes);
+  }
+
+  phoneBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopAutoplay();
+      navigatePhone(btn.getAttribute('data-phone-view'));
     });
   });
 
-  // =========================================================================
-  // 5. Cloud & Linux CI Cost Savings Calculator
-  // =========================================================================
-  const agentsSlider = document.getElementById('calcAgents');
-  const minutesSlider = document.getElementById('calcMinutes');
-  const agentsVal = document.getElementById('calcAgentsVal');
-  const minutesVal = document.getElementById('calcMinutesVal');
-  const macCostEl = document.getElementById('calcMacCost');
-  const pikiCostEl = document.getElementById('calcPikiCost');
-  const savingsEl = document.getElementById('calcMonthlySavings');
-  const ramSavedEl = document.getElementById('calcRamSaved');
+  document.querySelectorAll('.tap-target').forEach((target) => {
+    target.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stopAutoplay();
+      spawnTapRipple(target);
+      const next = target.getAttribute('data-goto');
+      const action = target.getAttribute('data-action');
+      setTimeout(() => navigatePhone(next, action), 140);
+    });
+  });
 
-  function updateCalculator() {
-    if (!agentsSlider || !minutesSlider) return;
-    const agents = Number(agentsSlider.value);
-    const dailyMins = Number(minutesSlider.value);
+  const AUTO_STEPS = [
+    { from: 'welcome', to: 'signin', selector: '[data-view-id="welcome"] [data-goto="signin"]' },
+    { from: 'signin', to: 'studio', selector: '[data-view-id="signin"] [data-goto="studio"]' },
+    { from: 'studio', to: 'duo', selector: '[data-view-id="studio"] [data-ref="@e18"]' },
+    { from: 'duo', to: 'welcome', selector: '[data-view-id="duo"] [data-goto="welcome"]' }
+  ];
 
-    if (agentsVal) agentsVal.textContent = `${agents} parallel sims`;
-    if (minutesVal) minutesVal.textContent = `${dailyMins.toLocaleString()} min / day`;
+  let autoplayTimer = null;
+  let autoplayActive = true;
+  let hoverPaused = false;
+  let autoIdx = 0;
 
-    // GitHub macOS runner ~$0.08/min + hosted Mac agent VM overhead (~$42/agent/mo)
-    const monthlyMins = dailyMins * 22;
-    const macCiCost = monthlyMins * 0.08;
-    const macAgentCost = agents * 42;
-    const totalMac = Math.round(macCiCost + macAgentCost);
-
-    // Pikisim Linux Cloud ~$0.006/min + $3.50/concurrent warm agent slot
-    const pikiCiCost = monthlyMins * 0.006;
-    const pikiAgentCost = agents <= 2 ? 0 : 49 + Math.max(0, agents - 10) * 4;
-    const totalPiki = Math.max(0, Math.round(pikiCiCost + pikiAgentCost));
-
-    const saved = Math.max(0, totalMac - totalPiki);
-    const ramFreedGb = Math.max(1, Math.round(agents * 3.95));
-
-    if (macCostEl) macCostEl.textContent = `$${totalMac.toLocaleString()}/mo`;
-    if (pikiCostEl) pikiCostEl.textContent = `$${totalPiki.toLocaleString()}/mo`;
-    if (savingsEl) savingsEl.textContent = `$${saved.toLocaleString()}/mo`;
-    if (ramSavedEl) ramSavedEl.textContent = `${ramFreedGb} GB freed`;
+  function updateAutoplayBadge() {
+    if (!autoplayBtn || !autoplayLabel) return;
+    if (!autoplayActive) {
+      autoplayBtn.classList.remove('playing');
+      autoplayLabel.textContent = '▶ Resume Demo';
+    } else if (hoverPaused) {
+      autoplayBtn.classList.remove('playing');
+      autoplayLabel.textContent = '❚❚ Hovering';
+    } else {
+      autoplayBtn.classList.add('playing');
+      autoplayLabel.textContent = '● Auto-Demo';
+    }
   }
 
-  if (agentsSlider && minutesSlider) {
-    agentsSlider.addEventListener('input', updateCalculator);
-    minutesSlider.addEventListener('input', updateCalculator);
-    updateCalculator();
+  function startAutoplay() {
+    if (autoplayTimer) clearInterval(autoplayTimer);
+    autoplayActive = true;
+    hoverPaused = false;
+    updateAutoplayBadge();
+    autoplayTimer = setInterval(() => {
+      const step = AUTO_STEPS[autoIdx % AUTO_STEPS.length];
+      autoIdx++;
+      const target = document.querySelector(step.selector);
+      if (target && currentView === step.from) {
+        target.classList.add('agent-focus');
+        spawnTapRipple(target);
+        setTimeout(() => {
+          target.classList.remove('agent-focus');
+          navigatePhone(step.to, target.getAttribute('data-action'));
+        }, 280);
+      } else {
+        navigatePhone(step.to);
+      }
+    }, 3200);
+  }
+
+  function stopAutoplay() {
+    autoplayActive = false;
+    hoverPaused = false;
+    if (autoplayTimer) clearInterval(autoplayTimer);
+    autoplayTimer = null;
+    updateAutoplayBadge();
+  }
+
+  if (autoplayBtn) {
+    autoplayBtn.addEventListener('click', () => {
+      if (autoplayActive) stopAutoplay();
+      else startAutoplay();
+    });
+  }
+
+  if (playgroundCard) {
+    playgroundCard.addEventListener('pointerenter', () => {
+      if (autoplayActive && autoplayTimer) {
+        clearInterval(autoplayTimer);
+        autoplayTimer = null;
+        hoverPaused = true;
+        updateAutoplayBadge();
+      }
+    });
+    playgroundCard.addEventListener('pointerleave', () => {
+      if (autoplayActive && hoverPaused) {
+        startAutoplay();
+      }
+    });
+  }
+
+  startAutoplay();
+
+  // =========================================================================
+  // 10. Live Pulsing 50-Node Sandbox Matrix + Animated Counter
+  // =========================================================================
+  const ledGrid = document.getElementById('ledGrid');
+  const ledActiveCount = document.getElementById('ledActiveCount');
+  const ledRamTotal = document.getElementById('ledRamTotal');
+  const ledNodes = [];
+  let curSimCount = 50;
+
+  if (ledGrid) {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 50; i++) {
+      const node = document.createElement('span');
+      node.className = 'led-node';
+      if (i % 7 === 0 || i % 11 === 0) node.classList.add('hot');
+      ledNodes.push(node);
+      frag.appendChild(node);
+    }
+    ledGrid.appendChild(frag);
+
+    const SIM_STEPS = [50, 52, 54, 49, 53, 51];
+    let simStepIdx = 0;
+
+    setInterval(() => {
+      ledNodes.forEach((n) => n.classList.remove('hot'));
+      for (let k = 0; k < 7; k++) {
+        const idx = Math.floor(Math.random() * ledNodes.length);
+        ledNodes[idx].classList.add('hot');
+      }
+      const nextCount = SIM_STEPS[simStepIdx % SIM_STEPS.length];
+      simStepIdx++;
+      animateNumber(ledActiveCount, curSimCount, nextCount, 420, (v) => `${Math.round(v)} active sims`);
+      animateNumber(ledRamTotal, curSimCount * 0.05, nextCount * 0.05, 420, (v) => `${v.toFixed(2)} GB total`);
+      curSimCount = nextCount;
+    }, 1400);
   }
 
   // =========================================================================
-  // 6. Developer Code Integration Tabs + Copy
+  // 11. Bento Code Integration Switcher & Copy
   // =========================================================================
-  const codeTabs = Array.from(document.querySelectorAll('[data-code-tab]'));
-  const codePanes = Array.from(document.querySelectorAll('[data-code-pane]'));
-  const copyCodeBtn = document.getElementById('copyActiveCode');
+  const codeGroup = document.querySelector('[data-glider-group="code"]');
+  const codeBtns = Array.from(document.querySelectorAll('[data-code-target]'));
+  const codeBlocks = Array.from(document.querySelectorAll('[data-code-block]'));
+  const copyCodeBtn = document.getElementById('copyCodeBtn');
 
-  codeTabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const target = tab.getAttribute('data-code-tab');
-      codeTabs.forEach((t) => t.classList.toggle('active', t === tab));
-      codePanes.forEach((p) => p.classList.toggle('active', p.getAttribute('data-code-pane') === target));
+  codeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-code-target');
+      codeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      syncGlider(codeGroup);
+      codeBlocks.forEach((block) => {
+        block.classList.toggle('active', block.getAttribute('data-code-block') === target);
+      });
     });
   });
 
   if (copyCodeBtn) {
     copyCodeBtn.addEventListener('click', async () => {
-      const activePane = document.querySelector('.code-pane.active');
-      if (!activePane) return;
-      try {
-        await navigator.clipboard.writeText(activePane.innerText.trim());
-      } catch (_) {}
-      const orig = copyCodeBtn.textContent;
-      copyCodeBtn.textContent = 'Copied!';
-      setTimeout(() => {
-        copyCodeBtn.textContent = orig;
-      }, 1600);
-    });
-  }
-
-  // =========================================================================
-  // 7. Pricing Billing Toggle (Monthly / Annual -20%)
-  // =========================================================================
-  const billingBtns = Array.from(document.querySelectorAll('[data-billing]'));
-  const proPriceEl = document.getElementById('pricePro');
-  const scalePriceEl = document.getElementById('priceScale');
-
-  billingBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mode = btn.getAttribute('data-billing');
-      billingBtns.forEach((b) => b.classList.toggle('active', b === btn));
-      if (mode === 'annual') {
-        if (proPriceEl) proPriceEl.textContent = '$39';
-        if (scalePriceEl) scalePriceEl.textContent = '$199';
-      } else {
-        if (proPriceEl) proPriceEl.textContent = '$49';
-        if (scalePriceEl) scalePriceEl.textContent = '$249';
-      }
-    });
-  });
-
-  // =========================================================================
-  // 8. FAQ Accordion
-  // =========================================================================
-  document.querySelectorAll('.faq-q').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = btn.closest('.faq-item');
-      if (!item) return;
-      const wasOpen = item.classList.contains('open');
-      item.classList.toggle('open', !wasOpen);
-      btn.setAttribute('aria-expanded', String(!wasOpen));
-    });
-  });
-
-  // =========================================================================
-  // 9. SaaS Cloud Fleet Onboarding Modal
-  // =========================================================================
-  const modal = document.getElementById('signupModal');
-  const modalTierTitle = document.getElementById('modalTierTitle');
-  const modalForm = document.getElementById('modalSignupForm');
-  const modalKeyBox = document.getElementById('modalKeyResult');
-  const closeModalBtn = document.getElementById('closeModalBtn');
-
-  document.querySelectorAll('[data-open-modal]').forEach((trigger) => {
-    trigger.addEventListener('click', (e) => {
-      e.preventDefault();
-      const tier = trigger.getAttribute('data-open-modal') || 'Cloud Sandbox Fleet';
-      if (modalTierTitle) modalTierTitle.textContent = `Deploy Pikisim — ${tier}`;
-      if (modalKeyBox) modalKeyBox.style.display = 'none';
-      if (modal) modal.classList.add('open');
-    });
-  });
-
-  if (closeModalBtn && modal) {
-    closeModalBtn.addEventListener('click', () => modal.classList.remove('open'));
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) modal.classList.remove('open');
-    });
-  }
-
-  if (modalForm && modalKeyBox) {
-    modalForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      modalKeyBox.style.display = 'block';
+      const activeBlock = document.querySelector('.code-block.active');
+      if (!activeBlock) return;
+      try { await navigator.clipboard.writeText(activeBlock.innerText.trim()); } catch (_) {}
+      copyCodeBtn.textContent = 'Copied ✓';
+      setTimeout(() => { copyCodeBtn.textContent = 'Copy'; }, 1500);
     });
   }
 })();

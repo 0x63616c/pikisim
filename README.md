@@ -8,11 +8,13 @@
 
 Run unmodified iOS SwiftUI & UIKit apps and Swift Testing suites natively on **Linux** and **macOS** — no Xcode Simulator, no macOS CI runners, ~50 MB RAM per instance.
 
+[![Website](https://img.shields.io/badge/Website-piki-FF5A36)](https://0x63616c.github.io/pikisim/)
+[![Documentation](https://img.shields.io/badge/Docs-Read%20Guide-18181B)](https://0x63616c.github.io/pikisim/docs/)
 [![Swift 6.2+](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS-18181B)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E.svg)](LICENSE)
 
-[Quick Start](#quick-start) · [Screenshots](#screenshots) · [Examples](#bundled-examples) · [CLI Reference](#cli-reference) · [Architecture](#architecture)
+[**Website**](https://0x63616c.github.io/pikisim/) · [**Documentation**](https://0x63616c.github.io/pikisim/docs/) · [Quick Start](#quick-start) · [Screenshots](#screenshots) · [Examples](#bundled-examples) · [CLI Reference](#cli-reference) · [Architecture](#architecture)
 
 </div>
 

@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Piki Documentation — Clean-Room iOS Simulator for Linux &amp; macOS</title>
+  <meta name="description" content="Official documentation, CLI reference, Linux CI guides, and architecture overview for Piki — the open-source clean-room iOS Swift simulator." />
+  <link rel="icon" type="image/svg+xml" href="../assets/piki-mark.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&amp;family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./docs.css" />
+</head>
+<body>
+
+  <!-- =====================================================================
+       Sticky Documentation Topbar
+       ===================================================================== -->
+  <header class="docs-topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="mobileMenuBtn" type="button" class="mobile-menu-btn" aria-label="Toggle navigation">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+
+        <a href="../" class="brand-link" aria-label="Piki Home">
+          <img src="../assets/piki-mark.svg" alt="Piki" width="24" height="24" />
+          <span>Piki</span>
+        </a>
+        <span class="docs-pill mono">Docs v0.1</span>
+      </div>
+
+      <!-- Instant ⌘K Search Trigger -->
+      <button id="openSearchBtn" type="button" class="search-trigger" aria-label="Search documentation">
+        <span class="search-trigger-left">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <span>Search commands, presets, shims...</span>
+        </span>
+        <span class="kbd-badge mono">⌘K</span>
+      </button>
+
+      <div class="topbar-right">
+        <a href="../" class="pill-btn">
+          <span>←</span>
+          <span class="back-site-label">Website</span>
+        </a>
+
+        <button id="themeToggle" class="icon-btn" type="button" title="Toggle theme" aria-label="Toggle theme">
+          <svg id="themeIconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="themeIconMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <a href="https://github.com/0x63616c/pikisim" target="_blank" rel="noopener" class="pill-btn" aria-label="GitHub Repository">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- =====================================================================
+       3-Column Documentation Shell
+       ===================================================================== -->
+  <div class="docs-shell">
+
+    <!-- Left Sticky Navigation Sidebar -->
+    <aside id="docsSidebar" class="docs-sidebar" aria-label="Documentation sections">
+      <div class="nav-group">
+        <div class="nav-group-title">Getting Started</div>
+        <ul class="nav-list">
+          <li class="nav-item"><a href="#overview" class="active">Overview</a></li>
+          <li class="nav-item"><a href="#installation">Installation</a></li>
+          <li class="nav-item"><a href="#quick-start">Quick Start</a></li>
+          <li class="nav-item"><a href="#examples">Bundled Examples</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">Simulator &amp; Agents</div>
+        <ul class="nav-list">
+          <li class="nav-item"><a href="#running-apps">Running Apps</a></li>
+          <li class="nav-item"><a href="#agent-control">AI Agent Control (@refs)</a></li>
+          <li class="nav-item"><a href="#web-ui">Multi-Sim Web UI</a></li>
+          <li class="nav-item"><a href="#devices">Devices &amp; iPhone Duo</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">Linux CI &amp; Testing</div>
+        <ul class="nav-list">
+          <li class="nav-item"><a href="#testing">Running Tests &amp; Compat</a></li>
+          <li class="nav-item"><a href="#linux-ci">GitHub Actions &amp; Docker</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">Reference &amp; Internals</div>
+        <ul class="nav-list">
+          <li class="nav-item"><a href="#cli-reference">CLI Command Reference</a></li>
+          <li class="nav-item"><a href="#architecture">Clean-Room SDK &amp; Shims</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- Center Technical Documentation Prose -->
+    <main class="docs-main">
+
+      <!-- 1. OVERVIEW -->
+      <section id="overview" class="doc-section" data-search-section="Overview — Clean-room iOS Swift simulator for Linux & macOS">
+        <div class="doc-eyebrow mono">Getting Started</div>
+        <h1>Piki Documentation</h1>
+        <p class="lead-p">
+          <strong>Piki</strong> is an MIT open-source, clean-room iOS Swift simulator runtime for <strong>Linux</strong> and <strong>macOS</strong>. Compile and run unmodified SwiftUI &amp; UIKit apps and Swift Testing suites as ~50 MB native binaries — without Xcode CoreSimulator or macOS VMs.
+        </p>
+
+        <div class="overview-cards">
+          <a href="#installation" class="mini-card">
+            <h4>60-Second Install →</h4>
+            <p>Build a self-contained release <code>piki</code> binary on macOS or Ubuntu Linux.</p>
+          </a>
+          <a href="#agent-control" class="mini-card">
+            <h4>Deterministic AI Agent CLI →</h4>
+            <p>Drive apps via <code>@e1…@eN</code> semantic accessibility trees instead of pixel OCR.</p>
+          </a>
+          <a href="#linux-ci" class="mini-card">
+            <h4>10× Cheaper Linux CI →</h4>
+            <p>Run Swift Testing &amp; XCTest suites natively on standard <code>ubuntu-latest</code> runners.</p>
+          </a>
+          <a href="#architecture" class="mini-card">
+            <h4>Clean-Room SDK &amp; 16 Shims →</h4>
+            <p>Explore Piki's SwiftUI, UIKit, CoreGraphics, TrueType, and 4× SVG rasterizer.</p>
+          </a>
+        </div>
+
+        <div class="table-wrap">
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th>Xcode CoreSimulator</th>
+                <th>Piki (MIT Open Source)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Host OS</strong></td>
+                <td>macOS only</td>
+                <td><strong>Linux (x86_64 / ARM64) &amp; macOS</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Memory per instance</strong></td>
+                <td>~3.5 – 5.0 GB RAM</td>
+                <td><strong>~50 MB RSS</strong> (60–80× lighter)</td>
+              </tr>
+              <tr>
+                <td><strong>Cold boot time</strong></td>
+                <td>15 – 45 seconds</td>
+                <td><strong>&lt; 1 second</strong> (~780 ms cached)</td>
+              </tr>
+              <tr>
+                <td><strong>Parallel AI agents</strong></td>
+                <td>2–3 before swap thrash</td>
+                <td><strong>20+ isolated sandboxes</strong> on one machine</td>
+              </tr>
+              <tr>
+                <td><strong>Target repo edits</strong></td>
+                <td>None</td>
+                <td><strong>Zero</strong> (stages out-of-tree in <code>~/.piki/cache</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Headless screenshots</strong></td>
+                <td>Requires Metal GPU</td>
+                <td><strong>CPU Retina PNG rasterizer</strong> (TrueType + 4× SVG)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 2. INSTALLATION -->
+      <section id="installation" class="doc-section" data-search-section="Installation — Build piki release binary on macOS and Ubuntu Linux">
+        <h2>Installation</h2>
+        <p>
+          Piki requires <strong>Swift 6.2+</strong> on macOS or Linux. No Xcode installation is required on Linux, and Piki uses zero third-party Swift package dependencies.
+        </p>
+
+        <div class="callout">
+          <div class="callout-title">Linux System Packages</div>
+          If your target iOS project links SQLite (such as <code>GRDB</code>), install <code>libsqlite3-dev</code> on Ubuntu/Debian before running tests: <code>sudo apt-get update &amp;&amp; sudo apt-get install -y libsqlite3-dev</code>.
+        </div>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>bash — Build &amp; install piki</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono">git clone https://github.com/0x63616c/pikisim.git
+cd pikisim
+./scripts/install.sh</pre>
+        </div>
+
+        <p>What <code>./scripts/install.sh</code> sets up:</p>
+        <ul>
+          <li>Compiles a release <code>piki</code> executable (<code>swift build -c release --product piki</code>) and installs it to <code>~/.local/bin/piki</code> (pass a custom directory as <code>./scripts/install.sh /usr/local/bin</code> if preferred).</li>
+          <li>Copies bundled <code>PikiViewer</code> Web UI resources beside the binary so <code>piki ui</code> works from any working directory.</li>
+          <li>Writes the SDK source path to <code>~/.piki/piki-root</code> so Piki can compile and link target apps from anywhere on disk.</li>
+        </ul>
+      </section>
+
+      <!-- 3. QUICK START -->
+      <section id="quick-start" class="doc-section" data-search-section="Quick Start — Boot KansoApp, inspect semantic tree, tap controls, take screenshots">
+        <h2>Quick Start</h2>
+        <p>
+          Boot one of the bundled SwiftUI apps, inspect its live accessibility &amp; layout tree, interact via deterministic <code>@ref</code> handles, and capture a Retina PNG screenshot:
+        </p>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>bash — Interactive session</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono"><span class="tok-cmt"># 1. Boot KansoApp in dark mode in the background</span>
+piki open Examples/KansoApp --background --env PIKI_COLOR_SCHEME=dark
+
+<span class="tok-cmt"># 2. Print the live semantic accessibility tree (@e1...@eN)</span>
+piki describe
+
+<span class="tok-cmt"># 3. Tap controls, type text, and unfold into iPhone Duo (951x669pt)</span>
+piki tap @e10
+piki type @e6 <span class="tok-str">"Ship Linux CI runner"</span>
+piki key enter
+piki device unfold
+
+<span class="tok-cmt"># 4. Render a headless @2x Retina PNG screenshot</span>
+piki screenshot duo-studio.png
+
+<span class="tok-cmt"># 5. Launch the live Multi-Simulator Browser UI</span>
+piki ui --port 7454</pre>
+        </div>
+      </section>
+
+      <!-- 4. BUNDLED EXAMPLES -->
+      <section id="examples" class="doc-section" data-search-section="Bundled Examples — KansoApp, TodoApp, CounterApp">
+        <h2>Bundled Examples</h2>
+        <p>
+          Every example inside <code>Examples/</code> compiles and boots unmodified on both macOS and Linux:
+        </p>
+
+        <div class="table-wrap">
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th>Example</th>
+                <th>What It Demonstrates</th>
+                <th>Launch Command</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>Examples/KansoApp</code></td>
+                <td>Multi-screen focus studio with custom <code>.xcassets</code> vector SVGs, custom <code>ButtonStyle</code>s, dark mode, sign-in flow, and responsive iPhone Duo layout.</td>
+                <td><code>piki open Examples/KansoApp --env PIKI_COLOR_SCHEME=dark</code></td>
+              </tr>
+              <tr>
+                <td><code>Examples/TodoApp</code></td>
+                <td><code>NavigationStack</code>, <code>TextField</code>, <code>Toggle</code>, <code>ScrollView</code>, sheet presentation, and reactive <code>@State</code> updates.</td>
+                <td><code>piki open Examples/TodoApp</code></td>
+              </tr>
+              <tr>
+                <td><code>Examples/CounterApp</code></td>
+                <td>Minimal single-screen SwiftUI <code>@State</code> counter for sub-second smoke testing.</td>
+                <td><code>piki open Examples/CounterApp</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. RUNNING APPS -->
+      <section id="running-apps" class="doc-section" data-search-section="Running Apps — piki open .xcodeproj SwiftPM --watch hot reload --headless --background">
+        <h2>Running Apps (<code>piki open</code>)</h2>
+        <p>
+          <code>piki open</code> accepts an Xcode project (<code>.xcodeproj</code>), a SwiftPM package directory containing <code>Package.swift</code>, or a standalone <code>.swift</code> file. Piki stages all generated build glue inside <code>~/.piki/cache</code> — your repository working tree stays 100% clean.
+        </p>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>bash — Common launch modes</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono"><span class="tok-cmt"># Open an Xcode project with live file-watch hot reload (preserves @State!)</span>
+piki open path/to/MyApp.xcodeproj --watch
+
+<span class="tok-cmt"># Spawn a detached headless sandbox for an AI coding agent with custom ID &amp; env</span>
+piki open path/to/MyApp.xcodeproj \
+  --background \
+  --headless \
+  --id agent-auth \
+  --device iphone-17-pro \
+  --env API_ENV=staging</pre>
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">Stateful Hot Reload (<code>--watch</code>)</div>
+          When <code>--watch</code> is passed, Piki's <code>StateStore</code> snapshots structural <code>@State</code> values to JSON before recompiling on file save and rehydrates your live screen state automatically on relaunch.
+        </div>
+      </section>
+
+      <!-- 6. AI AGENT CONTROL -->
+      <section id="agent-control" class="doc-section" data-search-section="AI Agent Control — piki describe @e1 semantic tree tap type scroll wait PIKI_SIM">
+        <h2>AI Agent Control (<code>@ref</code> Tree)</h2>
+        <p>
+          Each running simulator exposes a dedicated Unix domain socket at <code>~/.piki/sims/&lt;id&gt;/sim.sock</code>. Instead of fragile vision-only coordinate guessing, AI agents query <code>piki describe</code> to get stable <code>@e1…@eN</code> element handles and exact point geometry in under 3 milliseconds.
+        </p>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>text — Output of `piki describe`</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono">Device: iPhone 16 Pro (402x874 @2x, light) rev=1
+@e1 [app] "TodoApp" (0,0 402x874)
+  @e2 [navigationStack] "Tasks" (0,62 402x778)
+    @e6 [text] "Tasks" (20,126 85x41)
+    @e8 [button] "Summary" id=summary-btn (288,128 94x37)
+    @e10 [textField] placeholder="New task..." id=new-task-field (20,183 294x38)
+    @e11 [button] "Add" id=add-task-btn (322,183 60x39)
+    @e18 [toggle] "Run on Linux CI without Mac" value="on" (32,250 338x31)</pre>
+        </div>
+
+        <h3>Running Multiple Parallel Agents</h3>
+        <p>
+          When only one simulator is active, <code>--sim</code> is optional. When running 10–20 parallel agents on the same machine, isolate each agent by passing <code>--id &lt;name&gt;</code> on launch and setting <code>PIKI_SIM=&lt;name&gt;</code> (or <code>--sim &lt;name&gt;</code>):
+        </p>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>bash — Parallel agent sandboxes</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono">piki open MyApp.xcodeproj --background --headless --id agent-1
+piki open MyApp.xcodeproj --background --headless --id agent-2
+
+PIKI_SIM=agent-1 piki tap @e8
+PIKI_SIM=agent-2 piki device unfold
+
+piki list --json
+piki close --all</pre>
+        </div>
+      </section>
+
+      <!-- 7. MULTI-SIM WEB UI -->
+      <section id="web-ui" class="doc-section" data-search-section="Multi-Sim Web UI — piki ui browser dashboard Tree Device Logs Network inspector">
+        <h2>Multi-Simulator Web UI (<code>piki ui</code>)</h2>
+        <p>
+          <code>PikiViewer</code> is a zero-dependency POSIX HTTP server built directly into <code>piki</code>. Run <code>piki ui</code> (defaults to port <code>7454</code>) to inspect and interact with every active simulator side-by-side in your browser:
+        </p>
+        <ul>
+          <li><strong>Single &amp; All Sims Modes</strong> — Focus one device or monitor your entire parallel agent fleet simultaneously.</li>
+          <li><strong>Interactive Canvas</strong> — Click to tap, drag/wheel to scroll <code>ScrollView</code>s, and type directly on your physical keyboard into focused iOS <code>TextField</code>s.</li>
+          <li><strong>4-Tab Live Inspector</strong> — Filter the live <code>Tree</code> (with hover bounding-box highlights), switch hardware in <code>Device</code>, stream <code>OSLog</code> entries in <code>Logs</code>, and inspect <code>URLSession</code> latencies &amp; status codes in <code>Network</code>.</li>
+        </ul>
+      </section>
+
+      <!-- 8. DEVICES & IPHONE DUO -->
+      <section id="devices" class="doc-section" data-search-section="Devices & iPhone Duo — iphone-18-pro iphone-16-pro iphone-duo-inside ipad-pro-13 fold unfold">
+        <h2>Devices &amp; iPhone Duo Foldables</h2>
+        <p>
+          Switch device hardware profiles, orientation, color scheme, network reachability, photos, and push notifications at runtime without restarting your app. Post-layout <code>onGeometryChange</code> modifiers fire automatically on resize and fold/unfold.
+        </p>
+
+        <div class="table-wrap">
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th>Preset ID</th>
+                <th>Device Name</th>
+                <th>Logical Size (pt)</th>
+                <th>Scale</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code class="cmd-code">iphone-18-pro</code></td>
+                <td>iPhone 18 Pro</td>
+                <td class="mono">402 × 874</td>
+                <td class="mono">@3x</td>
+                <td>Dynamic Island · 55pt corner radius</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">iphone-17-pro</code></td>
+                <td>iPhone 17 Pro</td>
+                <td class="mono">402 × 874</td>
+                <td class="mono">@3x</td>
+                <td>Dynamic Island · 55pt corner radius</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">iphone-16-pro</code></td>
+                <td>iPhone 16 Pro <em>(default)</em></td>
+                <td class="mono">402 × 874</td>
+                <td class="mono">@2x</td>
+                <td>Dynamic Island · fast @2x raster default</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">iphone-16</code></td>
+                <td>iPhone 16</td>
+                <td class="mono">393 × 852</td>
+                <td class="mono">@2x</td>
+                <td>Dynamic Island · 48pt corner radius</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">iphone-se</code></td>
+                <td>iPhone SE</td>
+                <td class="mono">375 × 667</td>
+                <td class="mono">@2x</td>
+                <td>Classic rectangular viewport</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">iphone-duo-outside</code></td>
+                <td>iPhone Duo (Outside)</td>
+                <td class="mono">466 × 678</td>
+                <td class="mono">@2x</td>
+                <td>Foldable cover display · leading hinge</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">iphone-duo-inside</code></td>
+                <td>iPhone Duo (Inside)</td>
+                <td class="mono">951 × 669</td>
+                <td class="mono">@2x</td>
+                <td>Unfolded inner display · center crease</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">ipad-pro-13</code></td>
+                <td>iPad Pro 13"</td>
+                <td class="mono">1032 × 1376</td>
+                <td class="mono">@2x</td>
+                <td>Tablet canvas · 18pt corner radius</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 9. TESTING & COMPAT -->
+      <section id="testing" class="doc-section" data-search-section="Running Tests & Compatibility — piki test Swift Testing XCTest piki compat">
+        <h2>Running Tests &amp; Compatibility</h2>
+        <p>
+          Before migrating an existing iOS repository to Linux CI, run <code>piki compat</code> to scan all framework imports across your targets and local SwiftPM packages:
+        </p>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>bash — Compatibility scan &amp; test execution</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono"><span class="tok-cmt"># Pre-flight framework compatibility check</span>
+piki compat path/to/MyApp.xcodeproj
+
+<span class="tok-cmt"># Discover &amp; run all Swift Testing + XCTest suites out-of-tree</span>
+piki test path/to/MyApp.xcodeproj
+
+<span class="tok-cmt"># Filter specific packages or test patterns with JSON output</span>
+piki test path/to/MyApp.xcodeproj --package CoreKit,AuthKit --filter LoginTests --json</pre>
+        </div>
+      </section>
+
+      <!-- 10. LINUX CI & DOCKER -->
+      <section id="linux-ci" class="doc-section" data-search-section="GitHub Actions & Docker Linux CI — ubuntu-latest swift:6.3-noble workflow">
+        <h2>GitHub Actions &amp; Docker Linux CI</h2>
+        <p>
+          Run your iOS test suites and generate headless PR preview screenshots on standard Linux containers at ~1/10th the cost of macOS CI runners:
+        </p>
+
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>yaml — .github/workflows/piki-linux.yml</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono"><span class="tok-kw">name:</span> iOS Linux CI
+<span class="tok-kw">on:</span> [push, pull_request]
+
+<span class="tok-kw">jobs:</span>
+  <span class="tok-fn">test-linux:</span>
+    <span class="tok-kw">runs-on:</span> ubuntu-latest
+    <span class="tok-kw">container:</span>
+      <span class="tok-kw">image:</span> swift:6.3-noble
+    <span class="tok-kw">steps:</span>
+      - <span class="tok-kw">uses:</span> actions/checkout@v4
+
+      - <span class="tok-kw">name:</span> Install system dependencies &amp; Piki
+        <span class="tok-kw">run:</span> |
+          apt-get update &amp;&amp; apt-get install -y git libsqlite3-dev
+          git clone --depth 1 https://github.com/0x63616c/pikisim.git /tmp/pikisim
+          /tmp/pikisim/scripts/install.sh /usr/local/bin
+
+      - <span class="tok-kw">name:</span> Run iOS Swift Testing suites &amp; capture headless PNG
+        <span class="tok-kw">run:</span> |
+          piki compat MyApp.xcodeproj
+          piki test MyApp.xcodeproj --json
+          piki open MyApp.xcodeproj --background --headless --id ci-shot
+          piki screenshot pr-preview.png --sim ci-shot
+          piki close --sim ci-shot</pre>
+        </div>
+
+        <h3>Test Locally on Linux via Docker</h3>
+        <div class="code-card">
+          <div class="code-card-head mono">
+            <span>bash — Verify Piki's own 5 test suites on Ubuntu Noble</span>
+            <button type="button" class="copy-btn mono">Copy</button>
+          </div>
+          <pre class="mono">docker run --rm -v <span class="tok-str">"$PWD:/piki"</span> -w /piki swift:6.3-noble swift test</pre>
+        </div>
+      </section>
+
+      <!-- 11. FULL CLI REFERENCE -->
+      <section id="cli-reference" class="doc-section" data-search-section="CLI Command Reference — open ui list close describe tap type key scroll back wait screenshot device test compat logs network">
+        <h2>CLI Command Reference</h2>
+        <p>Every subcommand supports <code>--help</code> and structured <code>--json</code> output.</p>
+
+        <div class="table-wrap">
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code class="cmd-code">piki open [path]</code></td>
+                <td>Compile &amp; boot an <code>.xcodeproj</code>, SwiftPM package, or <code>.swift</code> file. Flags: <code>--device</code>, <code>--id</code>, <code>--env K=V</code>, <code>--watch</code>, <code>--headless</code>, <code>--background</code>, <code>--port</code>, <code>--target</code>, <code>--config</code>.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki ui [--port 7454]</code></td>
+                <td>Start the multi-simulator browser dashboard for all active instances.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki list</code></td>
+                <td>List active simulators (<code>ID</code>, <code>PID</code>, <code>APP</code>, <code>DEVICE</code>, <code>PROJECT</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki close [--sim id | --all]</code></td>
+                <td>Gracefully terminate one or all running simulator processes.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki describe</code></td>
+                <td>Print the compact semantic accessibility tree with <code>@e1…@eN</code> refs and frames.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki tap &lt;@ref | id | x y&gt;</code></td>
+                <td>Tap an interactive element by ref, accessibility identifier, or coordinates.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki type [@ref] &lt;text&gt;</code></td>
+                <td>Type text into the focused or targeted <code>TextField</code> / <code>SecureField</code> (supports <code>--clear</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki key &lt;name&gt;</code></td>
+                <td>Send a keyboard key event (<code>enter</code>, <code>backspace</code>, <code>escape</code>, <code>tab</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki scroll &lt;dir | dx dy&gt;</code></td>
+                <td>Scroll <code>up</code>, <code>down</code>, <code>left</code>, <code>right</code>, or by delta (optional <code>--ref @eN</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki back</code></td>
+                <td>Pop the active <code>NavigationStack</code> or dismiss the topmost sheet/alert.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki wait</code></td>
+                <td>Poll until ready or until <code>--text &lt;str&gt;</code> / <code>--ref &lt;@ref&gt;</code> matches (<code>--timeout &lt;sec&gt;</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki screenshot [out.png]</code></td>
+                <td>Render a headless Retina PNG screenshot via <code>PikiRaster</code> (<code>--scale 2|3</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki device &lt;action&gt;</code></td>
+                <td><code>state</code>, <code>preset &lt;id&gt;</code>, <code>portrait</code>, <code>landscape</code>, <code>rotate</code>, <code>fold</code>, <code>unfold</code>, <code>dark</code>, <code>light</code>, <code>offline</code>, <code>online</code>, <code>photo &lt;path&gt;</code>, <code>push &lt;title&gt; &lt;body&gt;</code>.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki test [path]</code></td>
+                <td>Stage &amp; execute Swift Testing / XCTest suites (<code>--package</code>, <code>--filter</code>, <code>--fail-fast</code>, <code>--json</code>).</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki compat [path]</code></td>
+                <td>Analyze project framework imports and report compatibility before building.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki logs [--clear]</code></td>
+                <td>Inspect captured <code>OSLog</code> / <code>Logger</code> entries from the running app.</td>
+              </tr>
+              <tr>
+                <td><code class="cmd-code">piki network [--clear]</code></td>
+                <td>Inspect captured <code>URLSession</code> HTTP requests, status codes, and latencies.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 12. ARCHITECTURE & 16 SHIMS -->
+      <section id="architecture" class="doc-section" data-search-section="Clean-Room SDK & 16 System Shims — SwiftUI UIKit CoreGraphics PikiRaster SVGRasterizer PikiBuild">
+        <h2>Clean-Room SDK &amp; 16 System Shims</h2>
+        <p>
+          Piki compiles target iOS code directly against clean-room Swift implementations of Apple's UI and system frameworks:
+        </p>
+        <ul>
+          <li><code>Sources/PikiProtocol</code> — Wire protocol (<code>ControlRequest</code>/<code>ControlResponse</code>, <code>DisplayList</code>, <code>SemanticTree</code>, <code>DeviceProfile</code>, <code>SimRegistry</code>).</li>
+          <li><code>Sources/PikiRuntime</code> — View reconciliation, <code>StateStore</code> (<code>@State</code>/<code>@Observable</code> + JSON hot-reload snapshots), <code>LayoutEngine</code>, <code>UnixSocketServer</code>, <code>PikiLogStore</code>, and <code>PikiNetworkInterceptor</code>.</li>
+          <li><code>Sources/PikiRaster</code> + <code>CPikiRaster</code> — CPU RGBA/PNG/JPEG rasterizer (<code>stb_truetype</code>, <code>stb_image_write</code>) plus a pure-Swift 4× supersampled <code>SVGRasterizer</code> for <code>.xcassets</code> vector icons.</li>
+          <li><code>Sources/PikiBuild</code> — <code>PBXProjParser</code>, <code>XCConfigParser</code>, <code>InfoPlistExpander</code>, <code>AssetCatalogGenerator</code> (<code>.xcassets</code> + <code>.xcstrings</code>), <code>PackageStager</code>, <code>AppCompiler</code>, <code>TestRunner</code>, and <code>CompatAnalyzer</code>.</li>
+          <li><code>Sources/SDK</code> — Clean-room <code>SwiftUI</code>, <code>UIKit</code>, <code>CoreGraphics</code>, <code>PikiLinuxFoundation</code>, plus 16 system framework shims:</li>
+        </ul>
+
+        <div class="shim-cloud mono">
+          <span class="shim-item"><span>OSLog</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>Network</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>CryptoKit</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>Security</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>ImageIO</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>CoreText</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>PhotosUI</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>AuthServices</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>UserNotifs</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>StoreKit</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>AVFoundation</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>CoreML</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>DeviceCheck</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>MarketplaceKit</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>SafariServices</span><span class="shim-dot"></span></span>
+          <span class="shim-item"><span>UniformTypeIDs</span><span class="shim-dot"></span></span>
+        </div>
+      </section>
+
+      <div class="docs-footer-bar">
+        <span>Piki · MIT Open Source License</span>
+        <a href="https://github.com/0x63616c/pikisim" target="_blank" rel="noopener" style="color:var(--accent);font-weight:550;">
+          Contribute on GitHub →
+        </a>
+      </div>
+    </main>
+
+    <!-- Right Sticky "On This Page" TOC -->
+    <aside class="docs-toc" aria-label="On this page">
+      <div class="toc-heading">On this page</div>
+      <ul id="tocList" class="toc-list">
+        <li><a href="#overview" class="active">Overview</a></li>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#quick-start">Quick Start</a></li>
+        <li><a href="#examples">Bundled Examples</a></li>
+        <li><a href="#running-apps">Running Apps</a></li>
+        <li><a href="#agent-control">AI Agent Control</a></li>
+        <li><a href="#web-ui">Multi-Sim Web UI</a></li>
+        <li><a href="#devices">Devices &amp; iPhone Duo</a></li>
+        <li><a href="#testing">Tests &amp; Compatibility</a></li>
+        <li><a href="#linux-ci">GitHub Actions &amp; Docker</a></li>
+        <li><a href="#cli-reference">CLI Reference</a></li>
+        <li><a href="#architecture">Clean-Room SDK &amp; Shims</a></li>
+      </ul>
+    </aside>
+  </div>
+
+  <!-- =====================================================================
+       Instant ⌘K Search Palette Modal
+       ===================================================================== -->
+  <div id="searchBackdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-modal">
+      <div class="search-input-row">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--fg-3);">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input id="searchInput" class="search-input" type="text" placeholder="Search commands, flags, presets, shims..." autocomplete="off" />
+        <span class="kbd-badge mono">ESC</span>
+      </div>
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+
+  <script src="./docs.js"></script>
+</body>
+</html>
