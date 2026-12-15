@@ -1,6 +1,7 @@
 import Foundation
 import PikiBuild
 import PikiProtocol
+import PikiRaster
 import PikiViewer
 
 #if canImport(Darwin)
@@ -87,6 +88,8 @@ enum PikiCLI {
             try cmdBack(rest)
         case "screenshot", "shot":
             try cmdScreenshot(rest)
+        case "compare", "diff":
+            try cmdCompare(rest)
         case "logs":
             try cmdLogs(rest)
         case "network", "net":
@@ -479,6 +482,197 @@ enum PikiCLI {
         } else {
             print("Saved screenshot to \(stdOut) (\(width)x\(height), \(pngData.count) bytes)")
         }
+    }
+
+    private static func cmdCompare(_ rawArgs: [String]) throws {
+        let parsed = try ArgParser.parse(rawArgs)
+        if parsed.hasFlag("--help") {
+            print("""
+            Usage:
+              piki compare [--sim <id>] [--booted | --ios-sim <udid>] [--out <dir>] [--json]
+              piki compare --ref <reference.png> [--sim <id>] [--out <dir>] [--json]
+              piki compare <reference.png> <actual.png> [--out <dir>] [--json]
+
+            Compares Piki's rendered output against a booted Apple iOS Simulator or a reference PNG.
+            Generates similarity metrics, region diff breakdown (top/middle/bottom), `diff.png`,
+            and a 3-up `side-by-side.png` composite.
+
+            Options:
+              --booted              Capture reference from the currently booted Apple iOS Simulator (macOS)
+              --ios-sim <udid>      Capture reference from a specific Apple iOS Simulator UDID or 'booted'
+              --ref <path.png>      Compare against a saved reference PNG file
+              --sim <id>            Target running Piki simulator ID
+              --out, -o <dir>       Output directory for diff artifacts (default: temp or sim sandbox)
+              --scale <n>           Render scale override for Piki screenshot (default: device scale)
+              --threshold <0-255>   Per-channel pixel delta threshold (default: 10)
+              --json                Print structured JSON metrics and output paths
+
+            Examples:
+              piki compare --sim agent-1 --booted --out /tmp/compare
+              piki compare --sim agent-1 --ref xcode-home.png
+              piki compare xcode-ref.png piki-shot.png --out /tmp/diff
+            """)
+            return
+        }
+        try parsed.validate(
+            allowedFlags: ["--booted", "--json"],
+            allowedOptions: ["--sim", "--ios-sim", "--ref", "--out", "--output", "--scale", "--threshold"],
+            commandName: "compare"
+        )
+
+        let threshold: Int
+        if let rawTh = parsed.option("--threshold") {
+            guard let t = Int(rawTh), t >= 0, t <= 255 else {
+                throw CLIError.invalidUsage("Invalid `--threshold` '\(rawTh)'. Expected integer 0–255.")
+            }
+            threshold = t
+        } else {
+            threshold = 10
+        }
+
+        let scale: Double?
+        if let s = parsed.option("--scale") {
+            guard let val = Double(s), val > 0, val <= 4 else {
+                throw CLIError.invalidUsage("Invalid scale: '\(s)'. Expected a number between 0 and 4.")
+            }
+            scale = val
+        } else {
+            scale = nil
+        }
+
+        let refData: Data
+        let actData: Data
+        let refLabel: String
+        let actLabel: String
+        var defaultOutDir: String
+
+        if parsed.positionals.count >= 2 && parsed.option("--ref") == nil && parsed.option("--ios-sim") == nil && !parsed.hasFlag("--booted") {
+            // Mode 3: compare two PNG files directly
+            let refPath = BuildPathUtils.standardize(parsed.positionals[0])
+            let actPath = BuildPathUtils.standardize(parsed.positionals[1])
+            guard let r = try? Data(contentsOf: URL(fileURLWithPath: refPath)) else {
+                throw CLIError.ioError("Failed to read reference image: \(refPath)")
+            }
+            guard let a = try? Data(contentsOf: URL(fileURLWithPath: actPath)) else {
+                throw CLIError.ioError("Failed to read actual image: \(actPath)")
+            }
+            refData = r
+            actData = a
+            refLabel = (refPath as NSString).lastPathComponent
+            actLabel = (actPath as NSString).lastPathComponent
+            defaultOutDir = (NSTemporaryDirectory() as NSString)
+                .appendingPathComponent("piki-compare-\(Int(Date().timeIntervalSince1970))")
+        } else {
+            // Mode 1 & 2: compare running Piki sim vs reference PNG or booted iOS Simulator
+            let registry = SimRegistry()
+            let sim = try registry.resolve(explicitId: parsed.option("--sim"))
+            let client = UnixSocketClient(socketPath: sim.socketPath)
+            let resp = try client.send(.screenshot(scale: scale))
+            guard resp.ok, case .screenshot(let b64, _, _) = resp.payload, let png = Data(base64Encoded: b64) else {
+                throw CLIError.rpcFailed(resp.error ?? "Failed to capture screenshot from simulator '\(sim.id)'")
+            }
+            actData = png
+            actLabel = "Piki (\(sim.appName))"
+            defaultOutDir = (sim.sandboxDir as NSString)
+                .appendingPathComponent("compare-\(Int(Date().timeIntervalSince1970))")
+
+            if let refPathRaw = parsed.option("--ref") ?? parsed.positionals.first {
+                let refPath = BuildPathUtils.standardize(refPathRaw)
+                guard let r = try? Data(contentsOf: URL(fileURLWithPath: refPath)) else {
+                    throw CLIError.ioError("Failed to read reference image: \(refPath)")
+                }
+                refData = r
+                refLabel = "Reference (\((refPath as NSString).lastPathComponent))"
+            } else {
+                let iosTarget = parsed.option("--ios-sim") ?? "booted"
+                refData = try captureBootedIOSSimulatorPNG(target: iosTarget)
+                refLabel = "iOS Simulator"
+            }
+        }
+
+        let result = try ImageDiffEngine.compare(
+            referencePNG: refData,
+            actualPNG: actData,
+            pixelThreshold: threshold,
+            referenceLabel: refLabel,
+            actualLabel: actLabel
+        )
+
+        let outDir = BuildPathUtils.standardize(parsed.option("--out") ?? parsed.option("--output") ?? defaultOutDir)
+        try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+        let refOut = (outDir as NSString).appendingPathComponent("reference.png")
+        let pikiOut = (outDir as NSString).appendingPathComponent("piki.png")
+        let diffOut = (outDir as NSString).appendingPathComponent("diff.png")
+        let sbsOut = (outDir as NSString).appendingPathComponent("side-by-side.png")
+
+        try refData.write(to: URL(fileURLWithPath: refOut), options: .atomic)
+        try actData.write(to: URL(fileURLWithPath: pikiOut), options: .atomic)
+        try result.diffPNG.write(to: URL(fileURLWithPath: diffOut), options: .atomic)
+        try result.sideBySidePNG.write(to: URL(fileURLWithPath: sbsOut), options: .atomic)
+
+        if parsed.hasFlag("--json") {
+            struct CompareOutput: Codable {
+                let ok: Bool
+                let metrics: ImageDiffMetrics
+                let sideBySidePath: String
+                let diffPath: String
+                let referencePath: String
+                let actualPath: String
+            }
+            try printJSON(CompareOutput(
+                ok: true,
+                metrics: result.metrics,
+                sideBySidePath: sbsOut,
+                diffPath: diffOut,
+                referencePath: refOut,
+                actualPath: pikiOut
+            ))
+        } else {
+            let m = result.metrics
+            print("Visual Comparison: \(refLabel) vs \(actLabel) (\(m.width)x\(m.height))")
+            print(String(format: "Similarity:      %.2f%%  (MAE: %.2f, Changed pixels: %.2f%%)", m.similarityPercent, m.meanAbsoluteError, m.changedPixelPercent))
+            print("Regions:")
+            for r in m.regions {
+                let nameCol = r.name.padding(toLength: 8, withPad: " ", startingAt: 0)
+                print(String(format: "  %@ %.2f%% match  (%.2f%% Δ, MAE %.2f)", nameCol, r.similarityPercent, r.changedPixelPercent, r.meanAbsoluteError))
+            }
+            print("Artifacts:")
+            print("  side-by-side: \(sbsOut)")
+            print("  diff heatmap: \(diffOut)")
+            print("  reference:    \(refOut)")
+            print("  piki:         \(pikiOut)")
+        }
+    }
+
+    private static func captureBootedIOSSimulatorPNG(target: String) throws -> Data {
+        #if os(macOS)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+        guard !target.isEmpty, target.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            throw CLIError.invalidUsage("Invalid `--ios-sim` target '\(target)'. Use 'booted' or a simulator UDID.")
+        }
+        let tmpPath = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("piki-cli-ios-ref-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(atPath: tmpPath) }
+
+        let res = try BuildProcessRunner.run(
+            executable: "/usr/bin/xcrun",
+            arguments: ["simctl", "io", target, "screenshot", "--type=png", tmpPath]
+        )
+        guard res.exitCode == 0,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
+              !data.isEmpty
+        else {
+            let detail = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CLIError.ioError(
+                "Failed to capture screenshot from Apple iOS Simulator '\(target)'."
+                    + (detail.isEmpty ? " Boot a simulator in Xcode or pass `--ref <path.png>`." : "\n\(detail)")
+            )
+        }
+        return data
+        #else
+        throw CLIError.invalidUsage("Capturing from Apple iOS Simulator requires macOS with Xcode. Pass `--ref <reference.png>` on Linux.")
+        #endif
     }
 
     private static func cmdLogs(_ rawArgs: [String]) throws {
@@ -961,6 +1155,7 @@ enum PikiCLI {
           scroll <dir|dx dy>   Scroll up|down|left|right or by delta [--ref @e1] [--sim <id>]
           back                 Navigate back / dismiss sheet [--sim <id>]
           screenshot [out.png] Render and save Retina PNG screenshot [-o <path>] [--scale <n>] [--sim <id>]
+          compare              Compare Piki vs booted iOS Simulator or reference PNG [--booted | --ref <png>] [--out <dir>]
           logs                 Print or clear captured OSLog entries [--since <id>] [--clear] [--sim <id>] [--json]
           network              Print or clear captured HTTP requests [--since <id>] [--clear] [--sim <id>] [--json]
           device <action>      Control device: state | presets | offline | online | dark | light |

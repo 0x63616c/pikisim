@@ -34,6 +34,7 @@ public final class PikiViewerServer: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var boundPort: UInt16
     private var running = false
+    private var frameCache: [String: (key: String, data: Data)] = [:]
     private let acceptQueue = DispatchQueue(label: "piki.viewer.accept", qos: .userInitiated)
     private let workerQueue = DispatchQueue(label: "piki.viewer.worker", qos: .userInitiated, attributes: .concurrent)
 
@@ -337,6 +338,15 @@ public final class PikiViewerServer: @unchecked Sendable {
             return .json(SimsListPayload(focusedSimId: focusedSimId, sims: sims))
         }
 
+        if request.method == "GET" && request.path == "/api/ios-sims" {
+            return listAppleIOSSimulators()
+        }
+
+        if request.method == "GET" && request.path == "/api/ios-sims/capture" {
+            let udid = request.query["udid"]
+            return captureAppleIOSSimulatorScreenshot(udid: udid)
+        }
+
         // /api/sim/:id/(state|screenshot.png|action)
         let components = request.path.split(separator: "/").map(String.init)
         if components.count == 4 && components[0] == "api" && components[1] == "sim" {
@@ -354,7 +364,8 @@ public final class PikiViewerServer: @unchecked Sendable {
 
             if request.method == "GET" && subroute == "screenshot.png" {
                 let scale = request.query["scale"].flatMap(Double.init)
-                return fetchSimScreenshot(sim: sim, scale: scale)
+                let revKey = request.query["rev"]
+                return fetchSimScreenshot(sim: sim, scale: scale, cacheKey: revKey)
             }
 
             if request.method == "POST" && subroute == "action" {
@@ -479,7 +490,17 @@ public final class PikiViewerServer: @unchecked Sendable {
         return snapshot
     }
 
-    private func fetchSimScreenshot(sim: SimRegistration, scale: Double?) -> HTTPResponse {
+    private func fetchSimScreenshot(sim: SimRegistration, scale: Double?, cacheKey: String?) -> HTTPResponse {
+        let fullKey = cacheKey.map { "\($0)-\(scale ?? 0)" }
+        if let fullKey {
+            lock.lock()
+            let cached = frameCache[sim.id]
+            lock.unlock()
+            if let cached, cached.key == fullKey {
+                return .png(cached.data, filename: "\(sim.id).png")
+            }
+        }
+
         let client = UnixSocketClient(socketPath: sim.socketPath)
 
         if let resp = try? client.send(.screenshot(scale: scale)),
@@ -487,6 +508,11 @@ public final class PikiViewerServer: @unchecked Sendable {
            case .screenshot(let b64, _, _) = resp.payload,
            let pngData = Data(base64Encoded: b64),
            !pngData.isEmpty {
+            if let fullKey {
+                lock.lock()
+                frameCache[sim.id] = (fullKey, pngData)
+                lock.unlock()
+            }
             return .png(pngData, filename: "\(sim.id).png")
         }
 
@@ -496,11 +522,118 @@ public final class PikiViewerServer: @unchecked Sendable {
             let rasterizer = PikiRasterizer()
             let rendered = rasterizer.renderPNG(displayList: dl, scaleOverride: scale)
             if !rendered.data.isEmpty {
+                if let fullKey {
+                    lock.lock()
+                    frameCache[sim.id] = (fullKey, rendered.data)
+                    lock.unlock()
+                }
                 return .png(rendered.data, filename: "\(sim.id).png")
             }
         }
 
         return .error(502, "Bad Gateway", message: "Failed to capture screenshot from simulator '\(sim.id)'")
+    }
+
+    // MARK: - Apple iOS Simulator Reference Bridge (macOS only)
+
+    private struct AppleSimInfo: Codable {
+        let udid: String
+        let name: String
+        let state: String
+        let runtime: String
+    }
+
+    private struct AppleSimsPayload: Codable {
+        let supported: Bool
+        let booted: [AppleSimInfo]
+        let available: [AppleSimInfo]
+    }
+
+    private func listAppleIOSSimulators() -> HTTPResponse {
+        #if os(macOS)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        proc.arguments = ["simctl", "list", "devices", "available", "-j"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let devicesByRuntime = root["devices"] as? [String: [[String: Any]]]
+            else {
+                return .json(AppleSimsPayload(supported: true, booted: [], available: []))
+            }
+            var booted: [AppleSimInfo] = []
+            var available: [AppleSimInfo] = []
+            for (runtime, list) in devicesByRuntime where runtime.contains("iOS") {
+                let shortRuntime = runtime.components(separatedBy: ".").last ?? runtime
+                for dev in list {
+                    guard let udid = dev["udid"] as? String,
+                          let name = dev["name"] as? String,
+                          let state = dev["state"] as? String
+                    else { continue }
+                    let info = AppleSimInfo(udid: udid, name: name, state: state, runtime: shortRuntime)
+                    available.append(info)
+                    if state == "Booted" {
+                        booted.append(info)
+                    }
+                }
+            }
+            return .json(AppleSimsPayload(
+                supported: true,
+                booted: booted.sorted { $0.name < $1.name },
+                available: available.sorted { $0.name < $1.name }
+            ))
+        } catch {
+            return .json(AppleSimsPayload(supported: true, booted: [], available: []))
+        }
+        #else
+        return .json(AppleSimsPayload(supported: false, booted: [], available: []))
+        #endif
+    }
+
+    private func captureAppleIOSSimulatorScreenshot(udid: String?) -> HTTPResponse {
+        #if os(macOS)
+        let target = (udid?.isEmpty == false) ? udid! : "booted"
+        // Validate UDID/target to prevent flag injection
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+        guard target.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            return .error(400, "Bad Request", message: "Invalid iOS Simulator target '\(target)'")
+        }
+
+        let tmpPath = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("piki-ios-ref-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(atPath: tmpPath) }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        proc.arguments = ["simctl", "io", target, "screenshot", "--type=png", tmpPath]
+        let errPipe = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0,
+                  let pngData = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
+                  !pngData.isEmpty
+            else {
+                let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? "No booted iOS Simulator found."
+                return .error(409, "Conflict", message: errMsg.isEmpty ? "No booted iOS Simulator found. Boot a simulator in Xcode first." : errMsg)
+            }
+            return .png(pngData, filename: "ios-simulator-ref.png")
+        } catch {
+            return .error(500, "Internal Server Error", message: error.localizedDescription)
+        }
+        #else
+        return .error(501, "Not Implemented", message: "Capturing from Apple iOS Simulator requires macOS with Xcode installed.")
+        #endif
     }
 
     // MARK: - Low-Level HTTP I/O

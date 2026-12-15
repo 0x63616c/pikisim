@@ -314,4 +314,57 @@ final class PikiRasterizerTests: XCTestCase {
         let tapCenter = pixel(in: rgba.pixels, width: rgba.width, x: 60, y: 60)
         XCTAssertGreaterThan(tapCenter.b, 30)
     }
+
+    func testImageDiffIdenticalDifferentAndCrossResolution() throws {
+        let rasterizer = PikiRasterizer()
+        let dlBase = DisplayList(
+            width: 100,
+            height: 200,
+            scale: 2.0,
+            colorScheme: .dark,
+            revision: 1,
+            commands: [
+                .fillRect(rect: PikiRect(x: 0, y: 0, width: 100, height: 200), color: .black, cornerRadius: 0),
+                .fillRect(rect: PikiRect(x: 10, y: 150, width: 80, height: 40), color: .blue, cornerRadius: 8),
+            ]
+        )
+        let dlShifted = DisplayList(
+            width: 100,
+            height: 200,
+            scale: 2.0,
+            colorScheme: .dark,
+            revision: 2,
+            commands: [
+                .fillRect(rect: PikiRect(x: 0, y: 0, width: 100, height: 200), color: .black, cornerRadius: 0),
+                .fillRect(rect: PikiRect(x: 10, y: 150, width: 80, height: 40), color: .red, cornerRadius: 8),
+            ]
+        )
+
+        let pngBase2x = rasterizer.renderPNG(displayList: dlBase, scaleOverride: 2.0).data
+        let pngBase3x = rasterizer.renderPNG(displayList: dlBase, scaleOverride: 3.0).data
+        let pngDiff2x = rasterizer.renderPNG(displayList: dlShifted, scaleOverride: 2.0).data
+
+        // 1. Identical images -> 100% similarity, 0% changed
+        let same = try ImageDiffEngine.compare(referencePNG: pngBase2x, actualPNG: pngBase2x)
+        XCTAssertEqual(same.metrics.similarityPercent, 100.0)
+        XCTAssertEqual(same.metrics.changedPixelPercent, 0.0)
+        XCTAssertEqual(same.metrics.regions.count, 3)
+        XCTAssertEqual(Array(same.diffPNG.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        XCTAssertEqual(Array(same.sideBySidePNG.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        // 2. Cross-resolution (@3x reference vs @2x actual) -> resizes cleanly to @2x with near-100% match
+        let crossRes = try ImageDiffEngine.compare(referencePNG: pngBase3x, actualPNG: pngBase2x)
+        XCTAssertEqual(crossRes.metrics.width, 200)
+        XCTAssertEqual(crossRes.metrics.height, 400)
+        XCTAssertGreaterThan(crossRes.metrics.similarityPercent, 98.0)
+
+        // 3. Bottom-region difference -> top stays 100%, bottom drops
+        let diff = try ImageDiffEngine.compare(referencePNG: pngBase2x, actualPNG: pngDiff2x)
+        XCTAssertLessThan(diff.metrics.similarityPercent, 99.0)
+        XCTAssertGreaterThan(diff.metrics.changedPixelPercent, 5.0)
+        let topRegion = diff.metrics.regions.first { $0.name == "top" }
+        let bottomRegion = diff.metrics.regions.first { $0.name == "bottom" }
+        XCTAssertEqual(topRegion?.similarityPercent, 100.0)
+        XCTAssertLessThan(bottomRegion?.similarityPercent ?? 100.0, 90.0)
+    }
 }

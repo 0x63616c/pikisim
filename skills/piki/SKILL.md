@@ -39,6 +39,10 @@ piki wait --text "Welcome" --timeout 10 --sim agent-1
 # 4. Capture a Retina PNG and inspect it visually
 piki screenshot /tmp/agent-1.png --sim agent-1
 
+# 4b. Optional: diff directly against a booted Apple iOS Simulator or reference PNG
+piki compare --sim agent-1 --booted --out /tmp/compare --json
+piki compare --sim agent-1 --ref /path/to/xcode-ref.png --out /tmp/compare
+
 # 5. Inspect runtime logs and HTTP requests when debugging
 piki logs --sim agent-1
 piki network --sim agent-1

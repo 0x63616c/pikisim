@@ -113,6 +113,9 @@ enum ArgParser {
         "--timeout",
         "--cache",
         "--output", "-o",
+        "--out",
+        "--ios-sim",
+        "--threshold",
     ]
 
     static func parse(_ args: [String], extraValueOptions: Set<String> = []) throws -> ParsedArgs {

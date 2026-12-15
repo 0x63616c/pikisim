@@ -177,7 +177,7 @@ final class PikiE2ETests: XCTestCase {
         XCTAssertNotEqual(badTap.exitCode, 0)
         XCTAssertTrue(badTap.stderr.contains("Available interactive elements:"), badTap.stderr)
 
-        // Default screenshot path (no path argument)
+        // Default screenshot path (no path argument) + piki compare --ref
         let autoShot = try runPiki(["screenshot", "--sim", "e2e-guard", "--json"])
         XCTAssertEqual(autoShot.exitCode, 0, autoShot.stderr)
         let shotObj = try JSONSerialization.jsonObject(with: Data(autoShot.stdout.utf8)) as? [String: Any]
@@ -185,6 +185,15 @@ final class PikiE2ETests: XCTestCase {
         XCTAssertNotNil(autoShotPath)
         if let autoShotPath {
             XCTAssertTrue(FileManager.default.fileExists(atPath: autoShotPath))
+            let cmpOutDir = tmpHome.appendingPathComponent("cmp-out").path
+            let cmpRes = try runPiki(["compare", "--sim", "e2e-guard", "--ref", autoShotPath, "--out", cmpOutDir, "--json"])
+            XCTAssertEqual(cmpRes.exitCode, 0, cmpRes.stderr)
+            let cmpObj = try JSONSerialization.jsonObject(with: Data(cmpRes.stdout.utf8)) as? [String: Any]
+            XCTAssertEqual(cmpObj?["ok"] as? Bool, true)
+            let metrics = cmpObj?["metrics"] as? [String: Any]
+            XCTAssertEqual(metrics?["similarityPercent"] as? Double, 100.0)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: "\(cmpOutDir)/side-by-side.png"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: "\(cmpOutDir)/diff.png"))
         }
 
         // Clear logs via CLI

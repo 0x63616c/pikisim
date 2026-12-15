@@ -32,6 +32,7 @@
         <div class="segmented" role="group" aria-label="View mode">
           <button id="btnViewSingle" class="active" type="button">Single</button>
           <button id="btnViewAll" type="button">All Sims</button>
+          <button id="btnViewCompare" type="button">Compare</button>
         </div>
 
         <div class="status-pill" id="liveStatusPill" role="status" aria-live="polite">
@@ -61,6 +62,8 @@
     <div class="workspace">
       <main id="stage" class="stage">
         <div id="simsGrid" class="sims-grid"></div>
+        <div id="compareWorkspace" class="compare-workspace" hidden></div>
+        <input id="compareFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
       </main>
 
       <aside id="inspector" class="inspector" aria-label="Simulator Inspector">

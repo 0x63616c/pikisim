@@ -25,7 +25,17 @@
   const state = {
     sims: [],
     selectedSimId: paramSim || INITIAL_FOCUSED_SIM,
-    viewMode: paramView === 'all' ? 'all' : 'single', // 'single' | 'all'
+    viewMode: paramView === 'all' ? 'all' : (paramView === 'compare' ? 'compare' : 'single'), // 'single' | 'all' | 'compare'
+    compare: {
+      mode: 'side-by-side', // 'side-by-side' | 'slider' | 'diff'
+      wipePercent: 50,
+      refDataUrl: null,
+      refImage: null,
+      refLabel: 'iOS Simulator',
+      statusText: '',
+      statusIsError: false,
+      metrics: null,
+    },
     inspectorOpen: true,
     inspectorTab: ['tree', 'device', 'logs', 'network'].includes(paramTab) ? paramTab : 'tree',
     treeFilter: '',
@@ -42,10 +52,13 @@
   // DOM refs
   const $stage = document.getElementById('stage');
   const $simsGrid = document.getElementById('simsGrid');
+  const $compareWorkspace = document.getElementById('compareWorkspace');
+  const $compareFileInput = document.getElementById('compareFileInput');
   const $simSwitcher = document.getElementById('simSwitcher');
   const $simCountBadge = document.getElementById('simCountBadge');
   const $btnViewSingle = document.getElementById('btnViewSingle');
   const $btnViewAll = document.getElementById('btnViewAll');
+  const $btnViewCompare = document.getElementById('btnViewCompare');
   const $btnToggleInspector = document.getElementById('btnToggleInspector');
   const $btnThemeToggle = document.getElementById('btnThemeToggle');
   const $iconSun = document.getElementById('iconSun');
@@ -79,11 +92,21 @@
     );
   }
   applyTheme(state.theme);
-  if (state.viewMode === 'all') {
-    $btnViewAll.classList.add('active');
-    $btnViewSingle.classList.remove('active');
-    $stage.classList.add('multi');
+  function applyViewMode(mode) {
+    state.viewMode = mode;
+    $btnViewSingle.classList.toggle('active', mode === 'single');
+    $btnViewAll.classList.toggle('active', mode === 'all');
+    $btnViewCompare.classList.toggle('active', mode === 'compare');
+    $stage.classList.toggle('multi', mode === 'all');
+    $simsGrid.hidden = mode === 'compare';
+    $compareWorkspace.hidden = mode !== 'compare';
+    if (mode === 'compare') {
+      renderCompareWorkspace();
+    } else {
+      renderStage();
+    }
   }
+  applyViewMode(state.viewMode);
   $tabButtons.forEach(btn => {
     const isActive = btn.dataset.tab === state.inspectorTab;
     btn.classList.toggle('active', isActive);
@@ -99,25 +122,25 @@
     $inspector.classList.toggle('collapsed', !state.inspectorOpen);
     $btnToggleInspector.classList.toggle('active', state.inspectorOpen);
     $btnToggleInspector.setAttribute('aria-pressed', String(state.inspectorOpen));
-    setTimeout(() => renderStage(), 230);
+    setTimeout(() => {
+      if (state.viewMode === 'compare') renderCompareWorkspace();
+      else renderStage();
+    }, 230);
   });
 
   $btnViewSingle.addEventListener('click', () => {
     if (state.viewMode === 'single') return;
-    state.viewMode = 'single';
-    $btnViewSingle.classList.add('active');
-    $btnViewAll.classList.remove('active');
-    $stage.classList.remove('multi');
-    renderStage();
+    applyViewMode('single');
   });
 
   $btnViewAll.addEventListener('click', () => {
     if (state.viewMode === 'all') return;
-    state.viewMode = 'all';
-    $btnViewAll.classList.add('active');
-    $btnViewSingle.classList.remove('active');
-    $stage.classList.add('multi');
-    renderStage();
+    applyViewMode('all');
+  });
+
+  $btnViewCompare.addEventListener('click', () => {
+    if (state.viewMode === 'compare') return;
+    applyViewMode('compare');
   });
 
   $tabButtons.forEach(btn => {
@@ -421,14 +444,21 @@
 
   function paintSimCanvas(simId) {
     const canvas = $simsGrid.querySelector(`[data-canvas-sim="${CSS.escape(simId)}"]`);
-    if (!canvas) return;
-    const snap = state.simStates.get(simId);
-    const dl = snap?.displayList;
-    if (!dl) return;
-    window.PikiRenderer?.render(simId, canvas, dl);
+    if (canvas) {
+      const snap = state.simStates.get(simId);
+      const dl = snap?.displayList;
+      if (dl) window.PikiRenderer?.render(simId, canvas, dl);
+    }
+    if (state.viewMode === 'compare' && simId === state.selectedSimId) {
+      syncComparePikiCanvas();
+    }
   }
 
   function renderStage() {
+    if (state.viewMode === 'compare') {
+      renderCompareWorkspace();
+      return;
+    }
     const list = visibleSims();
     if (list.length === 0) {
       $simsGrid.innerHTML = `
@@ -1152,13 +1182,361 @@
   }
 
   // =========================================================================
+  // PeachSim-Style Compare Workspace (iOS Simulator vs Piki)
+  // =========================================================================
+
+  function loadCompareReference(dataUrl, label) {
+    state.compare.refDataUrl = dataUrl;
+    state.compare.refLabel = label || 'Reference PNG';
+    state.compare.statusText = '';
+    state.compare.statusIsError = false;
+    const img = new Image();
+    img.onload = () => {
+      state.compare.refImage = img;
+      renderCompareWorkspace();
+    };
+    img.onerror = () => {
+      state.compare.statusText = 'Failed to decode reference image.';
+      state.compare.statusIsError = true;
+      renderCompareWorkspace();
+    };
+    img.src = dataUrl;
+  }
+
+  async function captureFromIOSSimulator() {
+    state.compare.statusText = 'Capturing from booted Apple iOS Simulator…';
+    state.compare.statusIsError = false;
+    renderCompareWorkspace();
+    try {
+      const res = await fetch('/api/ios-sims/capture?t=' + Date.now());
+      if (!res.ok) {
+        let msg = `Capture failed (HTTP ${res.status})`;
+        try {
+          const j = await res.json();
+          if (j && j.error) msg = j.error;
+        } catch {}
+        state.compare.statusText = msg;
+        state.compare.statusIsError = true;
+        renderCompareWorkspace();
+        return;
+      }
+      const blob = await res.blob();
+      const reader = new FileReader();
+      reader.onload = () => {
+        loadCompareReference(reader.result, 'iOS Simulator (Live)');
+      };
+      reader.readAsDataURL(blob);
+    } catch (err) {
+      state.compare.statusText = `Capture failed: ${err.message}`;
+      state.compare.statusIsError = true;
+      renderCompareWorkspace();
+    }
+  }
+
+  $compareFileInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => loadCompareReference(reader.result, file.name);
+    reader.readAsDataURL(file);
+    $compareFileInput.value = '';
+  });
+
+  $compareWorkspace.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    $compareWorkspace.classList.add('drag-over');
+  });
+  $compareWorkspace.addEventListener('dragleave', () => {
+    $compareWorkspace.classList.remove('drag-over');
+  });
+  $compareWorkspace.addEventListener('drop', (e) => {
+    e.preventDefault();
+    $compareWorkspace.classList.remove('drag-over');
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => loadCompareReference(reader.result, file.name);
+    reader.readAsDataURL(file);
+  });
+
+  window.addEventListener('piki:frame-updated', (e) => {
+    if (state.viewMode === 'compare' && e.detail?.simId === state.selectedSimId) {
+      updateCompareDiffAndMetrics();
+    }
+  });
+
+  function syncComparePikiCanvas() {
+    const simId = state.selectedSimId;
+    if (!simId) return;
+    const snap = state.simStates.get(simId);
+    const dl = snap?.displayList;
+    const pikiCanvas = $compareWorkspace.querySelector('[data-compare-piki-canvas]');
+    if (pikiCanvas && dl) {
+      window.PikiRenderer?.render(simId, pikiCanvas, dl);
+    }
+    updateCompareDiffAndMetrics();
+  }
+
+  function updateCompareDiffAndMetrics() {
+    const simId = state.selectedSimId;
+    const refImg = state.compare.refImage;
+    const pikiBuf = simId ? window.PikiRenderer?.getFrameCanvas(simId) : null;
+    if (!refImg || !pikiBuf || pikiBuf.width === 0 || pikiBuf.height === 0) return;
+
+    const w = Math.min(pikiBuf.width, 402);
+    const h = Math.max(1, Math.round((pikiBuf.height * w) / pikiBuf.width));
+
+    const refC = document.createElement('canvas');
+    refC.width = w;
+    refC.height = h;
+    refC.getContext('2d').drawImage(refImg, 0, 0, w, h);
+
+    const actC = document.createElement('canvas');
+    actC.width = w;
+    actC.height = h;
+    actC.getContext('2d').drawImage(pikiBuf, 0, 0, w, h);
+
+    const dRef = refC.getContext('2d').getImageData(0, 0, w, h).data;
+    const dAct = actC.getContext('2d').getImageData(0, 0, w, h).data;
+
+    const diffCanvas = $compareWorkspace.querySelector('[data-compare-diff-canvas]');
+    let diffCtx = null;
+    let diffImgData = null;
+    if (diffCanvas) {
+      diffCanvas.width = w;
+      diffCanvas.height = h;
+      diffCtx = diffCanvas.getContext('2d');
+      diffImgData = diffCtx.createImageData(w, h);
+    }
+
+    const total = w * h;
+    let errSum = 0;
+    let changed = 0;
+    const topEnd = Math.floor(h * 0.22);
+    const botStart = Math.floor(h * 0.78);
+    const bandErr = [0, 0, 0];
+    const bandTotal = [0, 0, 0];
+
+    for (let y = 0; y < h; y++) {
+      const b = y < topEnd ? 0 : (y < botStart ? 1 : 2);
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const dr = Math.abs(dRef[idx] - dAct[idx]);
+        const dg = Math.abs(dRef[idx + 1] - dAct[idx + 1]);
+        const db = Math.abs(dRef[idx + 2] - dAct[idx + 2]);
+        const mean = (dr + dg + db) / 3;
+        const maxD = Math.max(dr, dg, db);
+        errSum += mean;
+        bandErr[b] += mean;
+        bandTotal[b] += 1;
+        if (maxD > 10) changed++;
+
+        if (diffImgData) {
+          const lum = Math.min(255, Math.floor((0.299 * dRef[idx] + 0.587 * dRef[idx + 1] + 0.114 * dRef[idx + 2]) * 0.32));
+          if (maxD > 10) {
+            const t = Math.min(1, maxD / 140);
+            const blend = 0.45 + 0.55 * t;
+            diffImgData.data[idx] = Math.min(255, Math.floor(lum * (1 - blend) + 255 * blend));
+            diffImgData.data[idx + 1] = Math.min(255, Math.floor(lum * (1 - blend) + (96 * (1 - t) + 45 * t) * blend));
+            diffImgData.data[idx + 2] = Math.min(255, Math.floor(lum * (1 - blend) + (54 * (1 - t) + 85 * t) * blend));
+            diffImgData.data[idx + 3] = 255;
+          } else {
+            diffImgData.data[idx] = lum;
+            diffImgData.data[idx + 1] = lum;
+            diffImgData.data[idx + 2] = lum;
+            diffImgData.data[idx + 3] = 255;
+          }
+        }
+      }
+    }
+
+    if (diffCtx && diffImgData) {
+      diffCtx.putImageData(diffImgData, 0, 0);
+    }
+
+    const simPct = Math.max(0, Math.min(100, (1 - (errSum / total) / 255) * 100));
+    const chgPct = (changed / total) * 100;
+    const bSim = bandErr.map((e, i) => Math.max(0, Math.min(100, (1 - (e / Math.max(1, bandTotal[i])) / 255) * 100)));
+
+    state.compare.metrics = { simPct, chgPct, top: bSim[0], mid: bSim[1], bot: bSim[2] };
+    const $m = $compareWorkspace.querySelector('[data-compare-metrics]');
+    if ($m) {
+      const cls = simPct >= 92 ? 'high' : (simPct >= 80 ? 'mid' : 'low');
+      $m.innerHTML = `
+        <span class="compare-score ${cls} mono">${simPct.toFixed(1)}% match</span>
+        <span class="mono">${chgPct.toFixed(1)}% Δ</span>
+        <span class="mono">Top ${bSim[0].toFixed(0)}% · Mid ${bSim[1].toFixed(0)}% · Bot ${bSim[2].toFixed(0)}%</span>
+      `;
+    }
+  }
+
+  function renderCompareWorkspace() {
+    if (state.viewMode !== 'compare') return;
+    const sim = state.sims.find(s => s.id === state.selectedSimId) || state.sims[0];
+    if (!sim) {
+      $compareWorkspace.innerHTML = `<div class="empty-card"><h2>No active Piki simulator</h2><p>Launch a simulator with <code>piki open</code> to compare it against Apple iOS Simulator.</p></div>`;
+      return;
+    }
+    const snap = state.simStates.get(sim.id);
+    const device = snap?.tree?.device || {
+      width: snap?.displayList?.width || 402,
+      height: snap?.displayList?.height || 874,
+      cornerRadius: 55,
+      name: sim.deviceId || 'iPhone 16 Pro',
+    };
+    const isSideBySide = state.compare.mode === 'side-by-side';
+    const maxH = Math.max(420, Math.min(window.innerHeight - 230, 680));
+    const maxW = isSideBySide ? Math.floor((($stage.clientWidth || 960) - 120) / 2) : 440;
+    const scale = Math.min(maxH / device.height, maxW / device.width, 0.82);
+    const frameW = Math.round(device.width * scale);
+    const frameH = Math.round(device.height * scale);
+    const radius = Math.max(18, Math.round((device.cornerRadius || 48) * scale));
+    const hasRef = Boolean(state.compare.refDataUrl);
+
+    const toolbarHtml = `
+      <div class="compare-toolbar">
+        <div class="segmented" role="group" aria-label="Compare visualization">
+          <button data-cmp-mode="side-by-side" class="${state.compare.mode === 'side-by-side' ? 'active' : ''}" type="button">Side-by-Side</button>
+          <button data-cmp-mode="slider" class="${state.compare.mode === 'slider' ? 'active' : ''}" type="button">Curtain Slider</button>
+          <button data-cmp-mode="diff" class="${state.compare.mode === 'diff' ? 'active' : ''}" type="button">Diff Heatmap</button>
+        </div>
+        <button id="btnCaptureIOSSim" class="compare-btn primary" type="button">Capture iOS Sim</button>
+        <button id="btnUploadRefPNG" class="compare-btn" type="button">Load PNG…</button>
+        <div class="compare-metrics" data-compare-metrics>
+          ${hasRef ? '<span class="mono">Computing diff…</span>' : '<span class="mono">Drop a reference PNG or capture iOS Sim</span>'}
+        </div>
+      </div>
+      ${state.compare.statusText ? `<div class="compare-status-banner ${state.compare.statusIsError ? 'error' : ''}">${escapeHtml(state.compare.statusText)}</div>` : ''}
+    `;
+
+    const refBoxContent = hasRef
+      ? `<img src="${state.compare.refDataUrl}" alt="${escapeHtml(state.compare.refLabel)}" />`
+      : `<div class="compare-dropzone">
+           <strong>No reference capture yet</strong>
+           <p>Click <b>Capture iOS Sim</b> to grab a live frame from Xcode Simulator, or drop any PNG screenshot here.</p>
+           <button id="btnDropzoneUpload" class="compare-btn" type="button">Choose PNG…</button>
+         </div>`;
+
+    let stageHtml = '';
+    if (state.compare.mode === 'side-by-side') {
+      stageHtml = `
+        <div class="compare-stage">
+          <div class="compare-panel">
+            <div class="compare-panel-label">
+              <span>${escapeHtml(state.compare.refLabel)}</span>
+              <span class="compare-panel-badge">Reference</span>
+            </div>
+            <div class="compare-frame-box" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+              ${refBoxContent}
+            </div>
+          </div>
+          <div class="compare-panel">
+            <div class="compare-panel-label">
+              <span>Piki · ${escapeHtml(sim.appName || sim.id)}</span>
+              <span class="compare-panel-badge mono">${Math.round(device.width)}×${Math.round(device.height)}</span>
+            </div>
+            <div class="compare-frame-box" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+              <canvas data-compare-piki-canvas></canvas>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (state.compare.mode === 'slider') {
+      const wipe = state.compare.wipePercent;
+      stageHtml = `
+        <div class="compare-stage">
+          <div class="compare-panel">
+            <div class="compare-panel-label">
+              <span>Drag across screen to compare</span>
+              <span class="compare-panel-badge mono">${Math.round(wipe)}%</span>
+            </div>
+            <div class="compare-frame-box compare-curtain" id="compareCurtain" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+              <canvas data-compare-piki-canvas></canvas>
+              <div class="compare-curtain-ref" id="compareCurtainRef" style="clip-path:inset(0 ${100 - wipe}% 0 0);">
+                ${refBoxContent}
+              </div>
+              <div class="compare-curtain-handle" id="compareCurtainHandle" style="left:${wipe}%;">
+                <div class="compare-curtain-knob">↔</div>
+              </div>
+              <span class="compare-corner-pill left">${escapeHtml(state.compare.refLabel)}</span>
+              <span class="compare-corner-pill right">Piki</span>
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      stageHtml = `
+        <div class="compare-stage">
+          <div class="compare-panel">
+            <div class="compare-panel-label">
+              <span>Pixel Diff Heatmap</span>
+              <span class="compare-panel-badge">Coral = mismatch</span>
+            </div>
+            <div class="compare-frame-box" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+              ${hasRef ? '<canvas data-compare-diff-canvas></canvas>' : refBoxContent}
+              <canvas data-compare-piki-canvas style="display:none;"></canvas>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    $compareWorkspace.innerHTML = toolbarHtml + stageHtml;
+
+    // Bind Compare toolbar controls
+    $compareWorkspace.querySelectorAll('[data-cmp-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.compare.mode = btn.dataset.cmpMode;
+        renderCompareWorkspace();
+      });
+    });
+    const $capBtn = document.getElementById('btnCaptureIOSSim');
+    if ($capBtn) $capBtn.addEventListener('click', captureFromIOSSimulator);
+    const $upBtn = document.getElementById('btnUploadRefPNG');
+    if ($upBtn) $upBtn.addEventListener('click', () => $compareFileInput.click());
+    const $dzBtn = document.getElementById('btnDropzoneUpload');
+    if ($dzBtn) $dzBtn.addEventListener('click', () => $compareFileInput.click());
+
+    // Bind interactive curtain slider drag
+    const $curtain = document.getElementById('compareCurtain');
+    if ($curtain) {
+      const updateWipe = (clientX) => {
+        const rect = $curtain.getBoundingClientRect();
+        const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        state.compare.wipePercent = pct;
+        const refLayer = document.getElementById('compareCurtainRef');
+        const handle = document.getElementById('compareCurtainHandle');
+        if (refLayer) refLayer.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        if (handle) handle.style.left = `${pct}%`;
+      };
+      let dragging = false;
+      $curtain.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        $curtain.setPointerCapture(e.pointerId);
+        updateWipe(e.clientX);
+      });
+      $curtain.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        updateWipe(e.clientX);
+      });
+      $curtain.addEventListener('pointerup', () => { dragging = false; });
+      $curtain.addEventListener('pointercancel', () => { dragging = false; });
+    }
+
+    syncComparePikiCanvas();
+  }
+
+  // =========================================================================
   // Resize & Polling Loops
   // =========================================================================
 
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => renderStage(), 120);
+    resizeTimer = setTimeout(() => {
+      if (state.viewMode === 'compare') renderCompareWorkspace();
+      else renderStage();
+    }, 120);
   });
 
   async function pollVisibleStates() {

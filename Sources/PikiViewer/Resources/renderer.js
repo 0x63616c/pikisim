@@ -329,6 +329,9 @@
         pxW: 0,
         pxH: 0,
         lastRevision: null,
+        rasterKey: null,
+        pendingRasterKey: null,
+        hasRasterFrame: false,
         currBuffer: null,
         prevBuffer: null,
         crossfadeStart: 0,
@@ -413,22 +416,8 @@
     const pxW = Math.round(ptW * dpr);
     const pxH = Math.round(ptH * dpr);
     const dimensionsChanged = entry.pxW !== pxW || entry.pxH !== pxH;
-    const revisionChanged = entry.lastRevision !== null && entry.lastRevision !== displayList.revision;
-
-    // Snapshot previous frame for smooth crossfade when revision changes at same dimensions
-    if (!dimensionsChanged && revisionChanged && entry.currBuffer) {
-      if (!entry.prevBuffer || entry.prevBuffer.width !== pxW || entry.prevBuffer.height !== pxH) {
-        entry.prevBuffer = createOffscreenCanvas(pxW, pxH);
-      }
-      const pctx = entry.prevBuffer.getContext('2d');
-      pctx.setTransform(1, 0, 0, 1, 0, 0);
-      pctx.clearRect(0, 0, pxW, pxH);
-      pctx.drawImage(entry.currBuffer, 0, 0);
-      entry.crossfadeStart = performance.now();
-    } else if (dimensionsChanged) {
-      entry.prevBuffer = null;
-      entry.crossfadeStart = 0;
-    }
+    const rasterScale = Math.min(3, Math.max(2, Math.round(displayList.scale || 2)));
+    const frameKey = `${displayList.revision}-${ptW}x${ptH}-${displayList.colorScheme || 'light'}-${rasterScale}`;
 
     entry.dpr = dpr;
     entry.pxW = pxW;
@@ -437,20 +426,77 @@
 
     if (!entry.currBuffer || entry.currBuffer.width !== pxW || entry.currBuffer.height !== pxH) {
       entry.currBuffer = createOffscreenCanvas(pxW, pxH);
+      entry.hasRasterFrame = false;
+      entry.prevBuffer = null;
+      entry.crossfadeStart = 0;
     }
 
-    const bctx = entry.currBuffer.getContext('2d');
-    paintDisplayListToContext(bctx, displayList, dpr, () => {
-      if (entry.displayList === displayList && entry.currBuffer) {
-        paintDisplayListToContext(entry.currBuffer.getContext('2d'), displayList, entry.dpr, null);
-        compositeEntry(entry, performance.now());
+    // Paint DisplayList immediately as an instant placeholder ONLY before the first PikiRaster frame arrives
+    if (!entry.hasRasterFrame) {
+      const bctx = entry.currBuffer.getContext('2d');
+      paintDisplayListToContext(bctx, displayList, dpr, null);
+      compositeEntry(entry, performance.now());
+    }
+
+    // Fetch authoritative PikiRaster Retina PNG frame (100% parity with `piki screenshot`: TrueType fonts + .xcassets SVGs)
+    if (entry.rasterKey !== frameKey && entry.pendingRasterKey !== frameKey) {
+      entry.pendingRasterKey = frameKey;
+      const img = new Image();
+      img.onload = () => {
+        if (entry.pendingRasterKey !== frameKey) return;
+        entry.pendingRasterKey = null;
+        entry.rasterKey = frameKey;
+
+        // Crossfade from previous PikiRaster frame if dimensions match
+        if (!dimensionsChanged && entry.hasRasterFrame && entry.currBuffer &&
+            entry.currBuffer.width === entry.pxW && entry.currBuffer.height === entry.pxH) {
+          if (!entry.prevBuffer || entry.prevBuffer.width !== entry.pxW || entry.prevBuffer.height !== entry.pxH) {
+            entry.prevBuffer = createOffscreenCanvas(entry.pxW, entry.pxH);
+          }
+          const pctx = entry.prevBuffer.getContext('2d');
+          pctx.setTransform(1, 0, 0, 1, 0, 0);
+          pctx.clearRect(0, 0, entry.pxW, entry.pxH);
+          pctx.drawImage(entry.currBuffer, 0, 0);
+          entry.crossfadeStart = performance.now();
+        } else {
+          entry.prevBuffer = null;
+          entry.crossfadeStart = 0;
+        }
+
+        const bctx = entry.currBuffer.getContext('2d');
+        bctx.setTransform(1, 0, 0, 1, 0, 0);
+        bctx.clearRect(0, 0, entry.pxW, entry.pxH);
+        bctx.drawImage(img, 0, 0, entry.pxW, entry.pxH);
+        entry.hasRasterFrame = true;
+
+        const keepGoing = compositeEntry(entry, performance.now());
+        if (keepGoing) {
+          scheduleLoop(entry);
+        }
+        window.dispatchEvent(new CustomEvent('piki:frame-updated', { detail: { simId, frameKey } }));
+      };
+      img.onerror = () => {
+        if (entry.pendingRasterKey === frameKey) {
+          entry.pendingRasterKey = null;
+        }
+        // Fallback to DisplayList canvas paint if raster frame endpoint failed
+        if (entry.currBuffer) {
+          paintDisplayListToContext(entry.currBuffer.getContext('2d'), displayList, entry.dpr, null);
+          compositeEntry(entry, performance.now());
+        }
+      };
+      img.src = `/api/sim/${encodeURIComponent(simId)}/screenshot.png?rev=${encodeURIComponent(frameKey)}&scale=${rasterScale}`;
+    } else {
+      const keepGoing = compositeEntry(entry, performance.now());
+      if (keepGoing) {
+        scheduleLoop(entry);
       }
-    });
-
-    const keepGoing = compositeEntry(entry, performance.now());
-    if (keepGoing) {
-      scheduleLoop(entry);
     }
+  }
+
+  function getFrameCanvas(simId) {
+    const entry = simEntries.get(simId);
+    return entry && entry.currBuffer ? entry.currBuffer : null;
   }
 
   function triggerRipple(simId, ptX, ptY, isRemote = false) {
@@ -477,5 +523,6 @@
     render,
     triggerRipple,
     clearSim,
+    getFrameCanvas,
   };
 })();
