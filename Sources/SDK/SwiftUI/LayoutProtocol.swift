@@ -253,10 +253,19 @@ public struct ViewThatFits<Content: View>: View, _PikiRenderable {
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let built = pikiRenderView(content, context: context, path: "\(path)/candidates")
-        if case .group = built.kind, let first = built.children.first {
-            return first
+        let candidates: [RenderNode]
+        if case .group = built.kind {
+            candidates = built.flattenedChildren()
+        } else {
+            candidates = [built]
         }
-        return built
+        guard candidates.count > 1 else {
+            return candidates.first ?? built
+        }
+        var pikiAxes: PikiAxisSet = []
+        if axes.contains(.horizontal) { pikiAxes.insert(.horizontal) }
+        if axes.contains(.vertical) { pikiAxes.insert(.vertical) }
+        return RenderNode(path: path, kind: .viewThatFits(axes: pikiAxes), children: candidates)
     }
 }
 
@@ -586,15 +595,52 @@ public extension View {
     }
 
     func contentMargins(_ edges: Edge.Set = .all, _ length: CGFloat?, for placement: ContentMarginPlacement = .automatic) -> some View {
-        self
+        guard let length else { return AnyView(self) }
+        let d = Double(length)
+        let insets = PikiEdgeInsets(
+            top: edges.contains(.top) ? d : 0,
+            leading: edges.contains(.leading) ? d : 0,
+            bottom: edges.contains(.bottom) ? d : 0,
+            trailing: edges.contains(.trailing) ? d : 0
+        )
+        return AnyView(_PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            Self.attachContentMargins(insets, to: child)
+            return child
+        })
     }
 
     func contentMargins(_ edges: Edge.Set = .all, _ insets: EdgeInsets, for placement: ContentMarginPlacement = .automatic) -> some View {
-        self
+        let resolved = PikiEdgeInsets(
+            top: edges.contains(.top) ? Double(insets.top) : 0,
+            leading: edges.contains(.leading) ? Double(insets.leading) : 0,
+            bottom: edges.contains(.bottom) ? Double(insets.bottom) : 0,
+            trailing: edges.contains(.trailing) ? Double(insets.trailing) : 0
+        )
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            Self.attachContentMargins(resolved, to: child)
+            return child
+        }
     }
 
     func contentMargins(_ length: CGFloat, for placement: ContentMarginPlacement = .automatic) -> some View {
-        self
+        contentMargins(.all, length, for: placement)
+    }
+
+    private static func attachContentMargins(_ insets: PikiEdgeInsets, to node: RenderNode) {
+        if case .scrollView = node.kind {
+            node.scrollContentMargins = PikiEdgeInsets(
+                top: node.scrollContentMargins.top + insets.top,
+                leading: node.scrollContentMargins.leading + insets.leading,
+                bottom: node.scrollContentMargins.bottom + insets.bottom,
+                trailing: node.scrollContentMargins.trailing + insets.trailing
+            )
+            return
+        }
+        if case .group = node.kind, node.children.count == 1 {
+            attachContentMargins(insets, to: node.children[0])
+        }
     }
 
     func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View {

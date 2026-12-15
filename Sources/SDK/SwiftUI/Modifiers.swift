@@ -424,9 +424,26 @@ public extension View {
         }
     }
 
-    func aspectRatio(_ aspectRatio: CGFloat? = nil, contentMode: ContentMode) -> some View { self }
-    func scaledToFit() -> some View { self }
-    func scaledToFill() -> some View { self }
+    func aspectRatio(_ aspectRatio: CGFloat? = nil, contentMode: ContentMode) -> some View {
+        let modeStr = (contentMode == .fill) ? "aspectFill" : "aspectFit"
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            Self.applyImageContentMode(modeStr, to: child)
+            return child
+        }
+    }
+    func scaledToFit() -> some View { aspectRatio(contentMode: .fit) }
+    func scaledToFill() -> some View { aspectRatio(contentMode: .fill) }
+
+    private static func applyImageContentMode(_ mode: String, to node: RenderNode) {
+        if case .image(let name, let sys, let b64, let resizable, _, let tint) = node.kind {
+            node.kind = .image(name: name, systemName: sys, base64PNG: b64, resizable: resizable, contentMode: mode, tintColor: tint)
+            return
+        }
+        if case .group = node.kind, node.children.count == 1 {
+            applyImageContentMode(mode, to: node.children[0])
+        }
+    }
     func scaleEffect(_ s: CGFloat, anchor: UnitPoint = .center) -> some View { self }
     func rotationEffect(_ angle: Angle, anchor: UnitPoint = .center) -> some View { self }
     func blur(radius: CGFloat, opaque: Bool = false) -> some View { self }
@@ -1169,9 +1186,57 @@ public extension View {
         foregroundStyle(primary)
     }
 
-    func containerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center) -> some View { self }
-    func containerRelativeFrame(_ axes: Axis.Set, count: Int, span: Int = 1, spacing: CGFloat, alignment: Alignment = .center) -> some View { self }
-    func containerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center, _ length: @escaping (CGFloat, Axis) -> CGFloat) -> some View { self }
+    func containerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center) -> some View {
+        containerRelativeFrame(axes, count: 1, span: 1, spacing: 0, alignment: alignment)
+    }
+
+    func containerRelativeFrame(_ axes: Axis.Set, count: Int, span: Int = 1, spacing: CGFloat, alignment: Alignment = .center) -> some View {
+        var pikiAxes: PikiAxisSet = []
+        if axes.contains(.horizontal) { pikiAxes.insert(.horizontal) }
+        if axes.contains(.vertical) { pikiAxes.insert(.vertical) }
+        let pikiAlign = alignment.piki
+        let c = max(1, count)
+        let s = max(1, span)
+        let sp = Double(spacing)
+        return _PikiModifierView(content: self) { _, path, renderChild in
+            RenderNode(
+                path: path,
+                kind: .containerRelativeFrame(
+                    axes: pikiAxes,
+                    alignment: pikiAlign,
+                    count: c,
+                    span: s,
+                    spacing: sp,
+                    lengthTransform: nil
+                ),
+                children: [renderChild()]
+            )
+        }
+    }
+
+    func containerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center, _ length: @escaping (CGFloat, Axis) -> CGFloat) -> some View {
+        var pikiAxes: PikiAxisSet = []
+        if axes.contains(.horizontal) { pikiAxes.insert(.horizontal) }
+        if axes.contains(.vertical) { pikiAxes.insert(.vertical) }
+        let pikiAlign = alignment.piki
+        return _PikiModifierView(content: self) { _, path, renderChild in
+            RenderNode(
+                path: path,
+                kind: .containerRelativeFrame(
+                    axes: pikiAxes,
+                    alignment: pikiAlign,
+                    count: 1,
+                    span: 1,
+                    spacing: 0,
+                    lengthTransform: { containerLen, axis in
+                        let swiftAxis: Axis = axis.contains(.horizontal) ? .horizontal : .vertical
+                        return Double(length(CGFloat(containerLen), swiftAxis))
+                    }
+                ),
+                children: [renderChild()]
+            )
+        }
+    }
 
     func scrollTargetLayout(isEnabled: Bool = true) -> some View { self }
     func scrollTargetBehavior<T: ScrollTargetBehavior>(_ behavior: T) -> some View { self }

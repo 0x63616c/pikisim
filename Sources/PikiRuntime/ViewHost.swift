@@ -229,6 +229,12 @@ public final class ViewHost: @unchecked Sendable {
             if case .tabView(let tabs, let sel, _) = node.kind, !tabs.isEmpty {
                 let idx = min(max(0, sel), tabs.count - 1)
                 visitGeometry(tabs[idx].content)
+                return
+            }
+            if case .viewThatFits = node.kind, !node.children.isEmpty {
+                let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                visitGeometry(node.children[idx])
+                return
             }
             for child in node.children {
                 visitGeometry(child)
@@ -988,6 +994,13 @@ public final class ViewHost: @unchecked Sendable {
                 let idx = min(max(0, selected), tabs.count - 1)
                 if let f = findByIdentifier(id, in: tabs[idx].content) { return f }
             }
+            return nil
+        case .viewThatFits:
+            if !node.children.isEmpty {
+                let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                return findByIdentifier(id, in: node.children[idx])
+            }
+            return nil
         default:
             break
         }
@@ -1006,6 +1019,13 @@ public final class ViewHost: @unchecked Sendable {
                     let idx = min(max(0, selected), tabs.count - 1)
                     if let f = walk(tabs[idx].content) { return f }
                 }
+                return nil
+            case .viewThatFits:
+                if !node.children.isEmpty {
+                    let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                    return walk(node.children[idx])
+                }
+                return nil
             default:
                 break
             }
@@ -1054,6 +1074,13 @@ public final class ViewHost: @unchecked Sendable {
                     let idx = min(max(0, selected), tabs.count - 1)
                     if let f = walk(tabs[idx].content) { return f }
                 }
+                return nil
+            case .viewThatFits:
+                if !node.children.isEmpty {
+                    let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                    return walk(node.children[idx])
+                }
+                return nil
             default:
                 break
             }
@@ -1225,6 +1252,12 @@ public final class ViewHost: @unchecked Sendable {
                 }
             }
             return nil
+        case .viewThatFits:
+            if !node.children.isEmpty {
+                let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                return hitTestAndActivate(node.children[idx], at: point, clip: nextClip)
+            }
+            return nil
         default:
             break
         }
@@ -1361,8 +1394,17 @@ public final class ViewHost: @unchecked Sendable {
                         isInteractive: true
                     ))
                 }
-            case .padding, .frame, .geometryReader:
+            case .padding, .frame, .containerRelativeFrame, .geometryReader:
                 role = .group
+            case .viewThatFits:
+                role = .group
+                skipDefaultChildren = true
+                if !node.children.isEmpty {
+                    let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                    if let chosenSem = convert(node.children[idx]) {
+                        childSemantics.append(chosenSem)
+                    }
+                }
             case .background(_, let bg):
                 role = .group
                 if let bgSem = convert(bg) {
@@ -1539,9 +1581,15 @@ public final class ViewHost: @unchecked Sendable {
         case .empty, .spacer:
             break
 
-        case .group, .vstack, .hstack, .zstack, .padding, .frame, .geometryReader:
+        case .group, .vstack, .hstack, .zstack, .padding, .frame, .containerRelativeFrame, .geometryReader:
             for child in node.children {
                 emitCommands(for: child, into: &commands)
+            }
+
+        case .viewThatFits:
+            if !node.children.isEmpty {
+                let idx = min(max(0, node.selectedCandidateIndex), node.children.count - 1)
+                emitCommands(for: node.children[idx], into: &commands)
             }
 
         case .background(_, let bg):
@@ -1581,7 +1629,8 @@ public final class ViewHost: @unchecked Sendable {
             commands.append(.popClip)
 
         case .navigationStack(let title, let backTitle, let canPop, _, let leading, let trailing):
-            let showBar = (title != nil && !(title?.isEmpty ?? true)) || canPop || !leading.isEmpty || !trailing.isEmpty
+            let hidesBar = node.children.first?.wantsHideNavigationBar() == true
+            let showBar = !hidesBar && ((title != nil && !(title?.isEmpty ?? true)) || canPop || !leading.isEmpty || !trailing.isEmpty)
             if showBar {
                 let barRect = PikiRect(x: node.frame.minX, y: node.frame.minY, width: node.frame.width, height: LayoutEngine.navBarHeight)
                 let barBg = colorScheme == .dark

@@ -520,18 +520,22 @@ public extension View {
     func toolbarBackgroundVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View { self }
     func toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
         let hidesTabBar = (visibility == .hidden) && bars.contains(.tabBar)
+        let hidesNavBar = (visibility == .hidden) && (bars.contains(.navigationBar) || bars.contains(.automatic))
         return _PikiModifierView(content: self) { _, _, renderChild in
             let child = renderChild()
             if hidesTabBar { child.hideTabBar = true }
+            if hidesNavBar { child.hideNavigationBar = true }
             return child
         }
     }
     @_disfavoredOverload
     func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
         let hidesTabBar = (visibility == .hidden) && bars.contains(.tabBar)
+        let hidesNavBar = (visibility == .hidden) && (bars.contains(.navigationBar) || bars.contains(.automatic))
         return _PikiModifierView(content: self) { _, _, renderChild in
             let child = renderChild()
             if hidesTabBar { child.hideTabBar = true }
+            if hidesNavBar { child.hideNavigationBar = true }
             return child
         }
     }

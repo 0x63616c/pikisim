@@ -268,4 +268,46 @@ final class PikiLayoutTests: XCTestCase {
         assertRect(findById("row0", in: clamped)?.frame, expected: PikiRect(x: 0, y: -250, width: 200, height: 100))
         assertRect(findById("row3", in: clamped)?.frame, expected: PikiRect(x: 0, y: 50, width: 200, height: 100))
     }
+
+    func testContainerRelativeFrameCentersInsideScrollView() {
+        let host = pikiMakeViewHost(
+            device: DeviceProfile(
+                id: "test", name: "Test", width: 300, height: 600,
+                safeArea: .zero, cornerRadius: 0, hasDynamicIsland: false
+            ),
+            includeDeviceChrome: false
+        ) {
+            ScrollView {
+                ZStack {
+                    Color.clear.containerRelativeFrame(.vertical)
+                    Color.blue.frame(width: 100, height: 100).accessibilityIdentifier("centered-box")
+                }
+            }
+            .contentMargins(.vertical, 20, for: .scrollContent)
+        }
+
+        let tree = host.describe()
+        // Viewport = 600, vertical margins = 20 top + 20 bottom -> inner container = 560, box height = 100
+        // Centered y = 20 + (560 - 100) / 2 = 250
+        assertRect(findById("centered-box", in: tree)?.frame, expected: PikiRect(x: 100, y: 250, width: 100, height: 100))
+    }
+
+    func testViewThatFitsSelectsFittingCandidate() {
+        let host = pikiMakeViewHost(
+            device: DeviceProfile(
+                id: "test", name: "Test", width: 200, height: 200,
+                safeArea: .zero, cornerRadius: 0, hasDynamicIsland: false
+            ),
+            includeDeviceChrome: false
+        ) {
+            ViewThatFits(in: .horizontal) {
+                Color.red.frame(width: 280, height: 40).accessibilityIdentifier("too-wide")
+                Color.green.frame(width: 120, height: 60).accessibilityIdentifier("fits-well")
+            }
+        }
+
+        let tree = host.describe()
+        XCTAssertNil(findById("too-wide", in: tree))
+        XCTAssertNotNil(findById("fits-well", in: tree))
+    }
 }

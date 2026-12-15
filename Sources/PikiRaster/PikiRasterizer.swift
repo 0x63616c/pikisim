@@ -94,6 +94,93 @@ public struct PikiRasterizer: Sendable {
             height: ceil(layout.totalHeight)
         )
     }
+
+    /// Returns the intrinsic point size of a bundled SVG/PNG/JPEG asset or base64 image (cached).
+    public func measureImageSize(assetName: String?, base64PNG: String?) -> PikiSize? {
+        if let base64PNG, !base64PNG.isEmpty {
+            let key = "b64:\(base64PNG.prefix(48)):\(base64PNG.count)"
+            if let cached = ImageSizeCache.shared.get(key) {
+                return cached
+            }
+            guard let data = Data(base64Encoded: base64PNG), !data.isEmpty else {
+                ImageSizeCache.shared.set(key, size: nil)
+                return nil
+            }
+            let sz = Self.decodeIntrinsicSize(from: data)
+            ImageSizeCache.shared.set(key, size: sz)
+            return sz
+        }
+
+        guard let assetName, !assetName.isEmpty else { return nil }
+        let cacheKey = "asset:\(assetName):\(resourceDirs.joined(separator: "|"))"
+        if let cached = ImageSizeCache.shared.get(cacheKey) {
+            return cached
+        }
+
+        let probe = RasterCanvas(
+            width: 1,
+            height: 1,
+            scale: 1,
+            colorScheme: .light,
+            background: .clear,
+            resourceDirs: resourceDirs
+        )
+        if let svgAsset = probe.loadAssetSVGData(named: assetName),
+           let doc = SVGAssetCache.shared.parseDocument(for: svgAsset.data),
+           doc.viewBox.width > 0, doc.viewBox.height > 0
+        {
+            let sz = PikiSize(width: doc.viewBox.width, height: doc.viewBox.height)
+            ImageSizeCache.shared.set(cacheKey, size: sz)
+            return sz
+        }
+
+        if let data = probe.loadAssetImageData(named: assetName), !data.isEmpty {
+            let sz = Self.decodeIntrinsicSize(from: data)
+            ImageSizeCache.shared.set(cacheKey, size: sz)
+            return sz
+        }
+
+        ImageSizeCache.shared.set(cacheKey, size: nil)
+        return nil
+    }
+
+    private static func decodeIntrinsicSize(from data: Data) -> PikiSize? {
+        if SVGRasterizer.isSVGData(data),
+           let doc = SVGAssetCache.shared.parseDocument(for: data),
+           doc.viewBox.width > 0, doc.viewBox.height > 0
+        {
+            return PikiSize(width: doc.viewBox.width, height: doc.viewBox.height)
+        }
+        var w: Int32 = 0
+        var h: Int32 = 0
+        let decoded: UnsafeMutablePointer<UInt8>? = data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            return piki_decode_image_rgba(base, Int32(raw.count), &w, &h)
+        }
+        if let ptr = decoded {
+            piki_free(ptr)
+        }
+        guard w > 0, h > 0 else { return nil }
+        return PikiSize(width: Double(w), height: Double(h))
+    }
+}
+
+private final class ImageSizeCache: @unchecked Sendable {
+    static let shared = ImageSizeCache()
+    private let lock = NSLock()
+    private var entries: [String: PikiSize?] = [:]
+
+    func get(_ key: String) -> PikiSize?? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key]
+    }
+
+    func set(_ key: String, size: PikiSize?) {
+        lock.lock()
+        entries[key] = size
+        lock.unlock()
+    }
 }
 
 // MARK: - Internal Raster Canvas
@@ -704,10 +791,21 @@ private struct RasterCanvas {
             }
 
             if let font {
+                let wantsBold = (weight == .semibold || weight == .bold || weight == .heavy || weight == .black)
+                let pathLower = (font.path as NSString).lastPathComponent.lowercased()
+                let alreadyBold = pathLower.contains("bold") || pathLower.contains("semibold") || pathLower.contains("heavy") || pathLower.contains("black")
+                let emboldenPx: Int
+                if wantsBold && !alreadyBold {
+                    let ratio: Float = (weight == .semibold) ? 0.022 : 0.036
+                    emboldenPx = max(1, Int((pxFontSizeF * ratio).rounded()))
+                } else {
+                    emboldenPx = 0
+                }
                 renderTrueTypeLine(
                     line.text,
                     font: font,
                     pixelHeight: pxFontSizeF,
+                    emboldenPx: emboldenPx,
                     startX: lineX,
                     baselineY: baselineY,
                     sr: sr,
@@ -736,6 +834,7 @@ private struct RasterCanvas {
         _ lineText: String,
         font: LoadedFont,
         pixelHeight: Float,
+        emboldenPx: Int = 0,
         startX: Double,
         baselineY: Double,
         sr: Float,
@@ -769,11 +868,12 @@ private struct RasterCanvas {
                 defer { piki_free(bitmap) }
                 let w = Int(gw)
                 let h = Int(gh)
+                let dilatedW = w + emboldenPx
                 let dstX0 = Int(penX.rounded()) + Int(xoff)
                 let dstY0 = baseYInt + Int(yoff)
 
                 let minGX = max(0, clipMinX - dstX0)
-                let maxGX = min(w, clipMaxX - dstX0)
+                let maxGX = min(dilatedW, clipMaxX - dstX0)
                 let minGY = max(0, clipMinY - dstY0)
                 let maxGY = min(h, clipMaxY - dstY0)
 
@@ -782,7 +882,19 @@ private struct RasterCanvas {
                         let py = dstY0 + gy
                         let rowOffset = gy * w
                         for gx in minGX..<maxGX {
-                            let alphaByte = bitmap[rowOffset + gx]
+                            var alphaByte: UInt8 = 0
+                            if emboldenPx == 0 {
+                                alphaByte = bitmap[rowOffset + gx]
+                            } else {
+                                let lo = max(0, gx - emboldenPx)
+                                let hi = min(w - 1, gx)
+                                if lo <= hi {
+                                    for sx in lo...hi {
+                                        let a = bitmap[rowOffset + sx]
+                                        if a > alphaByte { alphaByte = a }
+                                    }
+                                }
+                            }
                             if alphaByte == 0 { continue }
                             let px = dstX0 + gx
                             let glyphAlpha = Float(alphaByte) * (1.0 / 255.0)
@@ -797,7 +909,7 @@ private struct RasterCanvas {
             }
 
             let adv = font.measureCodepoint(cp, next: nextCP, pixelHeight: pixelHeight)
-            penX += Double(adv)
+            penX += Double(adv) + Double(emboldenPx) * 0.45
         }
     }
 
@@ -850,12 +962,12 @@ private struct RasterCanvas {
 
     // MARK: - Image Rendering (SVG Vector + Bilinear Bitmap Sampling + Tint)
 
-    private enum AssetRenderingIntent {
+    internal enum AssetRenderingIntent {
         case template
         case original
     }
 
-    private struct LoadedSVGAsset {
+    internal struct LoadedSVGAsset {
         let data: Data
         let renderingIntent: AssetRenderingIntent?
     }
@@ -1097,7 +1209,7 @@ private struct RasterCanvas {
         }
     }
 
-    private func loadAssetSVGData(named name: String) -> LoadedSVGAsset? {
+    internal func loadAssetSVGData(named name: String) -> LoadedSVGAsset? {
         let fm = FileManager.default
 
         // 1. Exact file path
@@ -1200,7 +1312,7 @@ private struct RasterCanvas {
         return LoadedSVGAsset(data: data, renderingIntent: intent)
     }
 
-    private func loadAssetImageData(named name: String) -> Data? {
+    internal func loadAssetImageData(named name: String) -> Data? {
         let fm = FileManager.default
         if fm.fileExists(atPath: name) {
             return try? Data(contentsOf: URL(fileURLWithPath: name))

@@ -161,6 +161,15 @@ public enum RenderNodeKind {
         maxHeight: Double?,
         alignment: PikiAlignment
     )
+    case containerRelativeFrame(
+        axes: PikiAxisSet,
+        alignment: PikiAlignment,
+        count: Int,
+        span: Int,
+        spacing: Double,
+        lengthTransform: ((Double, PikiAxisSet) -> Double)?
+    )
+    case viewThatFits(axes: PikiAxisSet)
     case background(alignment: PikiAlignment, backgroundNode: RenderNode)
     case overlay(alignment: PikiAlignment, overlayNode: RenderNode)
     case geometryReader(builder: (PikiSize) -> RenderNode)
@@ -239,6 +248,9 @@ public final class RenderNode: @unchecked Sendable {
     public var onTapGesture: (() -> Void)?
     public var onGeometryChange: [(key: String, callback: (PikiRect, DeviceProfile) -> Void)] = []
     public var hideTabBar: Bool = false
+    public var hideNavigationBar: Bool = false
+    public var scrollContentMargins: PikiEdgeInsets = .zero
+    public var selectedCandidateIndex: Int = 0
 
     // Navigation & tab metadata bubbling up from child views
     public var navigationTitle: String?
@@ -297,6 +309,8 @@ public final class RenderNode: @unchecked Sendable {
             && onTapGesture == nil
             && onGeometryChange.isEmpty
             && !hideTabBar
+            && !hideNavigationBar
+            && scrollContentMargins == .zero
             && accessibilityIdentifier == nil
             && accessibilityLabel == nil
     }
@@ -352,6 +366,16 @@ public final class RenderNode: @unchecked Sendable {
         if hideTabBar { return true }
         for child in children {
             if child.wantsHideTabBar() { return true }
+        }
+        return false
+    }
+
+    /// Checks whether this node or any descendant requests hiding the navigation bar.
+    public func wantsHideNavigationBar() -> Bool {
+        if hideNavigationBar { return true }
+        for child in children {
+            if case .navigationStack = child.kind { continue }
+            if child.wantsHideNavigationBar() { return true }
         }
         return false
     }

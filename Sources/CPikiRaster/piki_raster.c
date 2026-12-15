@@ -161,7 +161,7 @@ void piki_font_vmetrics(
     float *out_line_gap
 ) {
     if (!font) return;
-    float scale = stbtt_ScaleForPixelHeight(&font->info, pixel_height);
+    float scale = stbtt_ScaleForMappingEmToPixels(&font->info, pixel_height);
     int a = 0, d = 0, lg = 0;
     stbtt_GetFontVMetrics(&font->info, &a, &d, &lg);
     if (out_ascent) *out_ascent = (float)a * scale;
@@ -176,7 +176,7 @@ float piki_font_measure_codepoint(
     int next_codepoint
 ) {
     if (!font) return 0.0f;
-    float scale = stbtt_ScaleForPixelHeight(&font->info, pixel_height);
+    float scale = stbtt_ScaleForMappingEmToPixels(&font->info, pixel_height);
     int adv = 0, lsb = 0;
     stbtt_GetCodepointHMetrics(&font->info, codepoint, &adv, &lsb);
     float width = (float)adv * scale;
@@ -197,7 +197,7 @@ uint8_t *piki_font_render_glyph(
     int *out_yoff
 ) {
     if (!font) return NULL;
-    float scale = stbtt_ScaleForPixelHeight(&font->info, pixel_height);
+    float scale = stbtt_ScaleForMappingEmToPixels(&font->info, pixel_height);
     unsigned char *bitmap = stbtt_GetCodepointBitmap(
         &font->info,
         scale,
