@@ -36,11 +36,25 @@ public func pikiRenderView<V: View>(_ view: V, context: RenderContext, path: Str
     if let primitive = view as? _PikiRenderable {
         return primitive._pikiRender(context: context, path: path)
     }
+    if let shape = view as? any Shape {
+        return RenderNode(
+            path: path,
+            kind: .shape(
+                shape._pikiShapeKind,
+                fill: context.effectiveForegroundColor(),
+                stroke: nil,
+                lineWidth: 0
+            )
+        )
+    }
     if let rep = view as? any UIViewRepresentable {
         return _pikiRenderUIViewRepresentable(rep, context: context, path: path)
     }
     if let rep = view as? any UIViewControllerRepresentable {
         return _pikiRenderUIViewControllerRepresentable(rep, context: context, path: path)
+    }
+    if V.Body.self == Never.self {
+        return RenderNode(path: path, kind: .empty)
     }
     context.activePaths.insert(path)
     context.installProperties(of: view, at: path)
