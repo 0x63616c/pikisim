@@ -35,6 +35,7 @@ public final class PikiViewerServer: @unchecked Sendable {
     private var boundPort: UInt16
     private var running = false
     private var frameCache: [String: (key: String, data: Data)] = [:]
+    private var selectedAppleSimUDID: String?
     private let acceptQueue = DispatchQueue(label: "piki.viewer.accept", qos: .userInitiated)
     private let workerQueue = DispatchQueue(label: "piki.viewer.worker", qos: .userInitiated, attributes: .concurrent)
 
@@ -351,6 +352,10 @@ public final class PikiViewerServer: @unchecked Sendable {
             return tapAppleIOSSimulator(body: request.body)
         }
 
+        if request.method == "POST" && request.path == "/api/ios-sims/switch" {
+            return switchAppleIOSSimulator(body: request.body)
+        }
+
         // /api/sim/:id/(state|screenshot.png|action)
         let components = request.path.split(separator: "/").map(String.init)
         if components.count == 4 && components[0] == "api" && components[1] == "sim" {
@@ -545,95 +550,436 @@ public final class PikiViewerServer: @unchecked Sendable {
         let name: String
         let state: String
         let runtime: String
+        let deviceTypeId: String
+        let deviceModelName: String
+        let pikiDeviceId: String?
     }
 
     private struct AppleSimsPayload: Codable {
         let supported: Bool
+        let runtimeName: String?
+        let activeUdid: String?
+        let supportedPikiDeviceIds: [String]
         let booted: [AppleSimInfo]
         let available: [AppleSimInfo]
     }
 
-    private func listAppleIOSSimulators() -> HTTPResponse {
-        #if os(macOS)
+    private struct AppleSimSwitchRequest: Codable {
+        let pikiDeviceId: String?
+        let udid: String?
+        let appearance: String?
+        let appName: String?
+    }
+
+    private struct AppleSimSwitchResponse: Codable {
+        let ok: Bool
+        let supported: Bool
+        let udid: String?
+        let name: String?
+        let deviceModelName: String?
+        let pikiDeviceId: String?
+        let launchedBundleId: String?
+        let error: String?
+    }
+
+    private static func mapAppleDeviceTypeToPikiId(_ deviceTypeId: String) -> String? {
+        let suffix = deviceTypeId.components(separatedBy: ".").last?.lowercased() ?? deviceTypeId.lowercased()
+        switch suffix {
+        case "iphone-18-pro", "iphone-18-pro-max": return "iphone-18-pro"
+        case "iphone-17-pro", "iphone-17-pro-max": return "iphone-17-pro"
+        case "iphone-16-pro", "iphone-16-pro-max": return "iphone-16-pro"
+        case "iphone-16", "iphone-16-plus", "iphone-16e", "iphone-17", "iphone-17e": return "iphone-16"
+        case "iphone-se-3rd-generation", "iphone-se--3rd-generation-", "iphone-se--2nd-generation-": return "iphone-se"
+        case "iphone-duo": return "iphone-duo-outside"
+        default:
+            if suffix.hasPrefix("ipad-pro-13-inch") || suffix.hasPrefix("ipad-pro-12-9-inch") {
+                return "ipad-pro-13"
+            }
+            return nil
+        }
+    }
+
+    private static func preferredAppleDeviceTypes(for pikiDeviceId: String) -> [String] {
+        switch pikiDeviceId.lowercased() {
+        case "iphone-18-pro":
+            return ["com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"]
+        case "iphone-17-pro":
+            return ["com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"]
+        case "iphone-16-pro":
+            return ["com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"]
+        case "iphone-16":
+            return ["com.apple.CoreSimulator.SimDeviceType.iPhone-16"]
+        case "iphone-se":
+            return [
+                "com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation",
+                "com.apple.CoreSimulator.SimDeviceType.iPhone-SE--3rd-generation-",
+            ]
+        case "iphone-duo-outside", "iphone-duo-inside":
+            return ["com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"]
+        case "ipad-pro-13":
+            return [
+                "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB",
+                "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-16GB",
+                "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-12-9-inch-6th-generation-8GB",
+            ]
+        default:
+            return []
+        }
+    }
+
+    private static func readableModelName(from deviceTypeId: String) -> String {
+        let suffix = deviceTypeId.components(separatedBy: ".").last ?? deviceTypeId
+        return suffix
+            .replacingOccurrences(of: "--", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    #if os(macOS)
+    private struct AppleRuntimeSummary {
+        let identifier: String
+        let name: String
+        let supportedDeviceTypes: Set<String>
+        let deviceTypeNames: [String: String]
+    }
+
+    private func runProcessCapture(_ executable: String, args: [String]) -> (status: Int32, stdout: Data, stderr: Data) {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        proc.arguments = ["simctl", "list", "devices", "available", "-j"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
         do {
             try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
-            guard proc.terminationStatus == 0,
-                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let devicesByRuntime = root["devices"] as? [String: [[String: Any]]]
-            else {
-                return .json(AppleSimsPayload(supported: true, booted: [], available: []))
-            }
-            var booted: [AppleSimInfo] = []
-            var available: [AppleSimInfo] = []
-            for (runtime, list) in devicesByRuntime where runtime.contains("iOS") {
-                let shortRuntime = runtime.components(separatedBy: ".").last ?? runtime
-                for dev in list {
-                    guard let udid = dev["udid"] as? String,
-                          let name = dev["name"] as? String,
-                          let state = dev["state"] as? String
-                    else { continue }
-                    let info = AppleSimInfo(udid: udid, name: name, state: state, runtime: shortRuntime)
-                    available.append(info)
-                    if state == "Booted" {
-                        booted.append(info)
+            return (proc.terminationStatus, outData, errData)
+        } catch {
+            return (-1, Data(), Data(error.localizedDescription.utf8))
+        }
+    }
+
+    private func latestIOSRuntimeSummary() -> AppleRuntimeSummary? {
+        let res = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "list", "runtimes", "-j"])
+        guard res.status == 0,
+              let root = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
+              let runtimes = root["runtimes"] as? [[String: Any]]
+        else { return nil }
+
+        let iosRuntimes = runtimes.filter { rt in
+            let id = (rt["identifier"] as? String) ?? ""
+            let isAvail = (rt["isAvailable"] as? Bool) ?? true
+            return isAvail && id.contains("SimRuntime.iOS")
+        }
+        guard let picked = iosRuntimes.last ?? iosRuntimes.first,
+              let identifier = picked["identifier"] as? String
+        else { return nil }
+
+        let name = (picked["name"] as? String) ?? identifier
+        var supported = Set<String>()
+        var names: [String: String] = [:]
+        if let types = picked["supportedDeviceTypes"] as? [[String: Any]] {
+            for t in types {
+                if let tid = t["identifier"] as? String {
+                    supported.insert(tid)
+                    if let tname = t["name"] as? String {
+                        names[tid] = tname
                     }
                 }
             }
-            return .json(AppleSimsPayload(
-                supported: true,
-                booted: booted.sorted { $0.name < $1.name },
-                available: available.sorted { $0.name < $1.name }
-            ))
-        } catch {
-            return .json(AppleSimsPayload(supported: true, booted: [], available: []))
         }
+        return AppleRuntimeSummary(identifier: identifier, name: name, supportedDeviceTypes: supported, deviceTypeNames: names)
+    }
+
+    private func inspectAppleSimulators() -> (runtime: AppleRuntimeSummary?, booted: [AppleSimInfo], available: [AppleSimInfo]) {
+        let runtime = latestIOSRuntimeSummary()
+        let res = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "list", "devices", "available", "-j"])
+        guard res.status == 0,
+              let root = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
+              let devicesByRuntime = root["devices"] as? [String: [[String: Any]]]
+        else {
+            return (runtime, [], [])
+        }
+        var booted: [AppleSimInfo] = []
+        var available: [AppleSimInfo] = []
+        for (rtKey, list) in devicesByRuntime where rtKey.contains("iOS") {
+            let shortRuntime = rtKey.components(separatedBy: ".").last ?? rtKey
+            for dev in list {
+                guard let udid = dev["udid"] as? String,
+                      let name = dev["name"] as? String,
+                      let state = dev["state"] as? String
+                else { continue }
+                let devTypeId = (dev["deviceTypeIdentifier"] as? String) ?? ""
+                let modelName = runtime?.deviceTypeNames[devTypeId] ?? Self.readableModelName(from: devTypeId)
+                let pikiId = Self.mapAppleDeviceTypeToPikiId(devTypeId)
+                let info = AppleSimInfo(
+                    udid: udid,
+                    name: name,
+                    state: state,
+                    runtime: shortRuntime,
+                    deviceTypeId: devTypeId,
+                    deviceModelName: modelName.isEmpty ? name : modelName,
+                    pikiDeviceId: pikiId
+                )
+                available.append(info)
+                if state == "Booted" {
+                    booted.append(info)
+                }
+            }
+        }
+        return (
+            runtime,
+            booted.sorted { $0.name < $1.name },
+            available.sorted { $0.name < $1.name }
+        )
+    }
+
+    private func findInstalledUserApp(onSimUDID udid: String, preferredAppName: String?) -> (bundleId: String, appPath: String)? {
+        let res = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "listapps", udid])
+        guard res.status == 0,
+              let plist = try? PropertyListSerialization.propertyList(from: res.stdout, format: nil) as? [String: Any]
+        else { return nil }
+
+        var candidates: [(bundleId: String, displayName: String, path: String)] = []
+        for (bundleId, raw) in plist {
+            guard let info = raw as? [String: Any],
+                  (info["ApplicationType"] as? String) == "User",
+                  let path = info["Path"] as? String,
+                  FileManager.default.fileExists(atPath: path)
+            else { continue }
+            let displayName = (info["CFBundleDisplayName"] as? String)
+                ?? (info["CFBundleName"] as? String)
+                ?? bundleId
+            candidates.append((bundleId, displayName, path))
+        }
+        if let preferred = preferredAppName?.lowercased(), !preferred.isEmpty {
+            if let exact = candidates.first(where: {
+                $0.displayName.lowercased().contains(preferred) || $0.bundleId.lowercased().contains(preferred)
+            }) {
+                return (exact.bundleId, exact.path)
+            }
+        }
+        return candidates.first.map { ($0.bundleId, $0.path) }
+    }
+    #endif
+
+    private func listAppleIOSSimulators() -> HTTPResponse {
+        #if os(macOS)
+        let inspected = inspectAppleSimulators()
+        let presetIds = ["iphone-18-pro", "iphone-17-pro", "iphone-16-pro", "iphone-16", "iphone-se", "iphone-duo-outside", "iphone-duo-inside", "ipad-pro-13"]
+        let supportedTypes = inspected.runtime?.supportedDeviceTypes ?? []
+        let supportedPikiIds = presetIds.filter { pid in
+            Self.preferredAppleDeviceTypes(for: pid).contains { supportedTypes.contains($0) }
+        }
+        let activeUdid = resolveActiveAppleSimUDID(booted: inspected.booted)
+        return .json(AppleSimsPayload(
+            supported: true,
+            runtimeName: inspected.runtime?.name,
+            activeUdid: activeUdid,
+            supportedPikiDeviceIds: supportedPikiIds,
+            booted: inspected.booted,
+            available: inspected.available
+        ))
         #else
-        return .json(AppleSimsPayload(supported: false, booted: [], available: []))
+        return .json(AppleSimsPayload(
+            supported: false,
+            runtimeName: nil,
+            activeUdid: nil,
+            supportedPikiDeviceIds: [],
+            booted: [],
+            available: []
+        ))
+        #endif
+    }
+
+    private func resolveActiveAppleSimUDID(booted: [AppleSimInfo]? = nil) -> String? {
+        #if os(macOS)
+        lock.lock()
+        let pinned = selectedAppleSimUDID
+        lock.unlock()
+
+        let bootedList = booted ?? inspectAppleSimulators().booted
+        if let pinned, bootedList.contains(where: { $0.udid == pinned }) {
+            return pinned
+        }
+        if let preferred = bootedList.first(where: { $0.name.lowercased().contains("piki compare") }) {
+            return preferred.udid
+        }
+        return bootedList.first?.udid
+        #else
+        return nil
         #endif
     }
 
     private func preferredBootedIOSSimulatorUDID() -> String? {
+        return resolveActiveAppleSimUDID()
+    }
+
+    private func switchAppleIOSSimulator(body: Data) -> HTTPResponse {
         #if os(macOS)
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        proc.arguments = ["simctl", "list", "devices", "booted", "-j"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard proc.terminationStatus == 0,
-                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let devicesByRuntime = root["devices"] as? [String: [[String: Any]]]
-            else { return nil }
-            var firstBooted: String?
-            for (_, list) in devicesByRuntime {
-                for dev in list {
-                    guard let state = dev["state"] as? String, state == "Booted",
-                          let udid = dev["udid"] as? String else { continue }
-                    let name = (dev["name"] as? String) ?? ""
-                    if name.lowercased().contains("piki compare") {
-                        return udid
-                    }
-                    if firstBooted == nil { firstBooted = udid }
-                }
-            }
-            return firstBooted
-        } catch {
-            return nil
+        guard let req = try? JSONDecoder().decode(AppleSimSwitchRequest.self, from: body) else {
+            return .error(400, "Bad Request", message: "Invalid JSON payload.")
         }
+        let inspected = inspectAppleSimulators()
+        let prevUdid = resolveActiveAppleSimUDID(booted: inspected.booted)
+
+        // Appearance-only sync on current booted simulator
+        if req.pikiDeviceId == nil && req.udid == nil, let appearance = req.appearance, let current = prevUdid {
+            let mode = appearance.lowercased() == "dark" ? "dark" : "light"
+            _ = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "ui", current, "appearance", mode])
+            let curInfo = inspected.booted.first { $0.udid == current }
+            return .json(AppleSimSwitchResponse(
+                ok: true,
+                supported: true,
+                udid: current,
+                name: curInfo?.name,
+                deviceModelName: curInfo?.deviceModelName,
+                pikiDeviceId: curInfo?.pikiDeviceId,
+                launchedBundleId: nil,
+                error: nil
+            ))
+        }
+
+        var targetUdid: String?
+        var targetName: String?
+        var targetModelName: String?
+        var targetPikiId: String?
+
+        if let explicitUdid = req.udid, !explicitUdid.isEmpty {
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+            guard explicitUdid.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+                return .error(400, "Bad Request", message: "Invalid simulator UDID")
+            }
+            if let existing = inspected.available.first(where: { $0.udid == explicitUdid }) {
+                targetUdid = existing.udid
+                targetName = existing.name
+                targetModelName = existing.deviceModelName
+                targetPikiId = existing.pikiDeviceId
+            } else {
+                return .error(404, "Not Found", message: "iOS Simulator '\(explicitUdid)' not found.")
+            }
+        } else if let pikiId = req.pikiDeviceId, !pikiId.isEmpty {
+            let candidateTypes = Self.preferredAppleDeviceTypes(for: pikiId)
+            guard let runtime = inspected.runtime else {
+                return .json(AppleSimSwitchResponse(
+                    ok: false,
+                    supported: false,
+                    udid: nil,
+                    name: nil,
+                    deviceModelName: nil,
+                    pikiDeviceId: pikiId,
+                    launchedBundleId: nil,
+                    error: "No available Xcode iOS Simulator runtime found."
+                ), status: 422, statusText: "Unprocessable Entity")
+            }
+            guard let matchedDeviceType = candidateTypes.first(where: { runtime.supportedDeviceTypes.contains($0) }) else {
+                let label: String
+                switch pikiId.lowercased() {
+                case "iphone-duo-outside", "iphone-duo-inside": label = "iPhone Duo"
+                case "iphone-se": label = "iPhone SE"
+                case "ipad-pro-13": label = "iPad Pro 13\""
+                default:
+                    label = pikiId
+                        .replacingOccurrences(of: "iphone-", with: "iPhone ")
+                        .replacingOccurrences(of: "-pro", with: " Pro")
+                        .replacingOccurrences(of: "-", with: " ")
+                }
+                return .json(AppleSimSwitchResponse(
+                    ok: false,
+                    supported: false,
+                    udid: nil,
+                    name: nil,
+                    deviceModelName: nil,
+                    pikiDeviceId: pikiId,
+                    launchedBundleId: nil,
+                    error: "Installed Xcode runtime (\(runtime.name)) does not include a simulator for \(label)."
+                ), status: 422, statusText: "Unprocessable Entity")
+            }
+
+            let modelName = runtime.deviceTypeNames[matchedDeviceType] ?? Self.readableModelName(from: matchedDeviceType)
+            targetModelName = modelName
+            targetPikiId = pikiId
+
+            // 1. Prefer an already booted simulator of this exact device type
+            if let bootedMatch = inspected.booted.first(where: { $0.deviceTypeId == matchedDeviceType }) {
+                targetUdid = bootedMatch.udid
+                targetName = bootedMatch.name
+            } else if let compareNamed = inspected.available.first(where: {
+                $0.deviceTypeId == matchedDeviceType && $0.name.lowercased().contains("piki compare")
+            }) {
+                targetUdid = compareNamed.udid
+                targetName = compareNamed.name
+            } else {
+                // Create a dedicated reusable simulator so we never disturb the user's own simulators
+                let simName = "Piki Compare (\(modelName))"
+                let createRes = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "create", simName, matchedDeviceType, runtime.identifier])
+                let createdUdid = String(data: createRes.stdout, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard createRes.status == 0, !createdUdid.isEmpty else {
+                    let errMsg = String(data: createRes.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Failed to create iOS Simulator."
+                    return .error(500, "Internal Server Error", message: errMsg)
+                }
+                targetUdid = createdUdid
+                targetName = simName
+            }
+        } else {
+            return .error(400, "Bad Request", message: "Specify either 'pikiDeviceId' or 'udid'.")
+        }
+
+        guard let udid = targetUdid else {
+            return .error(500, "Internal Server Error", message: "Could not resolve target iOS Simulator.")
+        }
+
+        // Capture user app bundle from the previous simulator before switching (generic across all apps)
+        let appToMirror = prevUdid.flatMap { $0 == udid ? nil : findInstalledUserApp(onSimUDID: $0, preferredAppName: req.appName) }
+
+        // Boot target simulator if needed and wait for boot readiness
+        let alreadyBooted = inspected.booted.contains { $0.udid == udid }
+        if !alreadyBooted {
+            _ = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "boot", udid])
+            _ = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "bootstatus", udid, "-b"])
+        }
+
+        // Apply clean deterministic status bar & appearance
+        _ = runProcessCapture("/usr/bin/xcrun", args: [
+            "simctl", "status_bar", udid, "override",
+            "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
+            "--cellularMode", "active", "--cellularBars", "4",
+            "--batteryState", "charged", "--batteryLevel", "100",
+        ])
+        if let appearance = req.appearance {
+            let mode = appearance.lowercased() == "dark" ? "dark" : "light"
+            _ = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "ui", udid, "appearance", mode])
+        }
+
+        // Mirror & launch the active user app onto the newly selected simulator
+        var launchedBundleId: String?
+        if let app = appToMirror {
+            _ = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "install", udid, app.appPath])
+            let launchRes = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "launch", udid, app.bundleId])
+            if launchRes.status == 0 {
+                launchedBundleId = app.bundleId
+            }
+        }
+
+        lock.lock()
+        selectedAppleSimUDID = udid
+        lock.unlock()
+
+        return .json(AppleSimSwitchResponse(
+            ok: true,
+            supported: true,
+            udid: udid,
+            name: targetName,
+            deviceModelName: targetModelName,
+            pikiDeviceId: targetPikiId,
+            launchedBundleId: launchedBundleId,
+            error: nil
+        ))
         #else
-        return nil
+        return .error(501, "Not Implemented", message: "Switching Apple iOS Simulators requires macOS with Xcode installed.")
         #endif
     }
 

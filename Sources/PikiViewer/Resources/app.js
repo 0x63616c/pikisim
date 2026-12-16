@@ -38,6 +38,7 @@
   const paramWipe = parseFloat(urlParams.get('wipe') ?? urlParams.get('curtain') ?? '');
   const paramLive = urlParams.get('live');
   const paramSyncTaps = urlParams.get('syncTaps');
+  const paramSyncDevice = urlParams.get('syncDevice');
 
   function parseCompareModeParam(raw) {
     if (!raw) return 'side-by-side';
@@ -70,7 +71,16 @@
       liveSync: paramLive === '1' || paramLive === 'true',
       liveSyncTimer: null,
       syncTaps: paramSyncTaps !== '0' && paramSyncTaps !== 'false',
+      syncDevice: paramSyncDevice !== '0' && paramSyncDevice !== 'false',
       captureInFlight: false,
+      iosSimsLoaded: false,
+      iosSupported: true,
+      iosRuntimeName: '',
+      supportedPikiDeviceIds: [],
+      bootedIosSims: [],
+      activeIosSim: null,
+      switchingIosDevice: false,
+      switchingIosLabel: '',
     },
     inspectorOpen: true,
     inspectorTab: ['tree', 'device', 'logs', 'network'].includes(paramTab) ? paramTab : 'tree',
@@ -157,6 +167,11 @@
         } else {
           params.delete('syncTaps');
         }
+        if (!state.compare.syncDevice) {
+          params.set('syncDevice', '0');
+        } else {
+          params.delete('syncDevice');
+        }
       } else {
         params.delete('mode');
         params.delete('compare');
@@ -164,6 +179,7 @@
         params.delete('curtain');
         params.delete('live');
         params.delete('syncTaps');
+        params.delete('syncDevice');
       }
 
       if (state.inspectorTab && state.inspectorTab !== 'tree') {
@@ -198,6 +214,7 @@
     $compareWorkspace.hidden = mode !== 'compare';
     if (mode === 'compare') {
       renderCompareWorkspace();
+      fetchAppleIOSSims();
       if (state.compare.liveSync && !state.compare.liveSyncTimer) {
         startCompareLiveSyncLoop();
       } else if (!state.compare.refDataUrl && !state.compare.autoTried) {
@@ -207,6 +224,9 @@
     } else {
       stopCompareLiveSync({ keepFlag: false });
       renderStage();
+    }
+    if (state.inspectorTab === 'device') {
+      renderInspector();
     }
     syncUrlState();
   }
@@ -1144,10 +1164,17 @@
     const isDropdownOpen = state.deviceDropdownOpen;
 
     let prevGroup = null;
+    const showCompareSupportHints = state.viewMode === 'compare' && state.compare.iosSimsLoaded && state.compare.iosSupported;
+    const supportedSet = new Set(state.compare.supportedPikiDeviceIds || []);
     const presetOptionsHtml = DEVICE_PRESETS.map(p => {
       const divider = prevGroup && prevGroup !== p.group ? `<div class="dropdown-divider" role="separator"></div>` : '';
       prevGroup = p.group;
       const isSelected = matchesPreset(p, ds.deviceId);
+      const idsToCheck = Array.isArray(p.matchIds) ? p.matchIds : [p.id];
+      const iosHasModel = !showCompareSupportHints || idsToCheck.some(id => supportedSet.has(id));
+      const hintBadge = showCompareSupportHints && !iosHasModel
+        ? `<span class="dropdown-tag" title="Not available in your installed Xcode runtime (${escapeHtml(state.compare.iosRuntimeName || 'iOS')})">Piki only</span>`
+        : '';
       return `${divider}<button
         type="button"
         class="dropdown-option ${isSelected ? 'selected' : ''}"
@@ -1160,6 +1187,7 @@
             ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
             : ''}</span>
           <span class="dropdown-option-label">${escapeHtml(p.name)}</span>
+          ${hintBadge}
         </span>
         <span class="dropdown-dims mono">${escapeHtml(p.dims)}</span>
       </button>`;
@@ -1274,9 +1302,15 @@
 
     document.getElementById('btnSchemeLight').addEventListener('click', () => {
       sendAction(simId, { device: { _0: { setAppearance: { _0: 'light' } } } });
+      if (state.viewMode === 'compare' && state.compare.syncDevice) {
+        syncIOSSimulatorAppearance('light');
+      }
     });
     document.getElementById('btnSchemeDark').addEventListener('click', () => {
       sendAction(simId, { device: { _0: { setAppearance: { _0: 'dark' } } } });
+      if (state.viewMode === 'compare' && state.compare.syncDevice) {
+        syncIOSSimulatorAppearance('dark');
+      }
     });
     document.getElementById('switchOffline').addEventListener('click', () => {
       sendAction(simId, { device: { _0: { setOffline: { _0: !ds.isOffline } } } });
@@ -1310,6 +1344,9 @@
           closeDeviceDropdown(false);
           if (nextId && !(preset && matchesPreset(preset, ds.deviceId))) {
             sendAction(simId, { device: { _0: { setDevice: { _0: nextId } } } });
+            if (state.viewMode === 'compare' && state.compare.syncDevice) {
+              maybeAutoSyncIOSSimulator(nextId, ds.colorScheme || 'dark');
+            }
           }
         });
       });
@@ -1479,6 +1516,129 @@
     renderCompareWorkspace();
   }
 
+  function toggleCompareSyncDevice() {
+    state.compare.syncDevice = !state.compare.syncDevice;
+    syncUrlState();
+    renderCompareWorkspace();
+    if (state.compare.syncDevice) {
+      const sim = state.sims.find(s => s.id === state.selectedSimId) || state.sims[0];
+      const snap = sim ? state.simStates.get(sim.id) : null;
+      const devId = snap?.tree?.device?.id || snap?.deviceState?.deviceId;
+      const scheme = snap?.deviceState?.colorScheme || 'dark';
+      if (devId) maybeAutoSyncIOSSimulator(devId, scheme);
+    }
+  }
+
+  function isPikiDeviceSupportedByXcode(pikiDeviceId) {
+    if (!state.compare.iosSimsLoaded || !state.compare.iosSupported) return true;
+    const supported = state.compare.supportedPikiDeviceIds || [];
+    return supported.includes(pikiDeviceId);
+  }
+
+  function normalizeCompareDeviceId(id) {
+    if (!id) return '';
+    if (id === 'iphone-duo-inside') return 'iphone-duo-outside';
+    return id.toLowerCase();
+  }
+
+  async function fetchAppleIOSSims() {
+    try {
+      const res = await fetch('/api/ios-sims?t=' + Date.now());
+      if (!res.ok) return;
+      const data = await res.json();
+      state.compare.iosSimsLoaded = true;
+      state.compare.iosSupported = Boolean(data.supported);
+      state.compare.iosRuntimeName = data.runtimeName || '';
+      state.compare.supportedPikiDeviceIds = Array.isArray(data.supportedPikiDeviceIds) ? data.supportedPikiDeviceIds : [];
+      state.compare.bootedIosSims = Array.isArray(data.booted) ? data.booted : [];
+      const active = state.compare.bootedIosSims.find(s => s.udid === data.activeUdid)
+        || state.compare.bootedIosSims[0]
+        || null;
+      state.compare.activeIosSim = active;
+      if (active) {
+        state.compare.refLabel = `iOS Sim · ${active.deviceModelName || active.name}`;
+      }
+      if (state.viewMode === 'compare') {
+        renderCompareWorkspace();
+      }
+      if (state.inspectorTab === 'device') {
+        renderInspector();
+      }
+    } catch (_) {
+      // Ignore transient fetch errors
+    }
+  }
+
+  function maybeAutoSyncIOSSimulator(pikiDeviceId, appearance) {
+    if (!pikiDeviceId || state.compare.switchingIosDevice) return;
+    const normTarget = normalizeCompareDeviceId(pikiDeviceId);
+    const activePikiId = normalizeCompareDeviceId(state.compare.activeIosSim?.pikiDeviceId || '');
+    if (activePikiId && activePikiId === normTarget) return;
+    if (state.compare.iosSimsLoaded && !isPikiDeviceSupportedByXcode(pikiDeviceId)) {
+      // Runtime does not support this device (e.g., iPhone Duo on iOS 27.2); UI banner explains cleanly
+      renderCompareWorkspace();
+      return;
+    }
+    switchIOSSimulatorToDevice(pikiDeviceId, { appearance });
+  }
+
+  async function switchIOSSimulatorToDevice(pikiDeviceId, { appearance = 'dark' } = {}) {
+    if (!pikiDeviceId || state.compare.switchingIosDevice) return;
+    const label = DEVICE_LABEL_MAP[pikiDeviceId] || pikiDeviceId;
+    const sim = state.sims.find(s => s.id === state.selectedSimId) || state.sims[0];
+    state.compare.switchingIosDevice = true;
+    state.compare.switchingIosLabel = label;
+    state.compare.statusText = `Switching Apple iOS Simulator to ${label}…`;
+    state.compare.statusIsError = false;
+    renderCompareWorkspace();
+    try {
+      const res = await fetch('/api/ios-sims/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pikiDeviceId,
+          appearance,
+          appName: sim?.appName || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        state.compare.statusText = data.error || `Could not switch iOS Simulator to ${label}.`;
+        state.compare.statusIsError = res.status !== 422;
+        return;
+      }
+      state.compare.statusText = '';
+      state.compare.statusIsError = false;
+      await fetchAppleIOSSims();
+      // Capture immediately + after cold app launch settles
+      captureFromIOSSimulator({ silent: true });
+      setTimeout(() => captureFromIOSSimulator({ silent: true }), 1600);
+      setTimeout(() => captureFromIOSSimulator({ silent: true }), 3800);
+    } catch (err) {
+      state.compare.statusText = `Switch failed: ${err.message}`;
+      state.compare.statusIsError = true;
+    } finally {
+      state.compare.switchingIosDevice = false;
+      state.compare.switchingIosLabel = '';
+      renderCompareWorkspace();
+    }
+  }
+
+  async function syncIOSSimulatorAppearance(appearance) {
+    try {
+      const res = await fetch('/api/ios-sims/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appearance }),
+      });
+      if (res.ok) {
+        setTimeout(() => captureFromIOSSimulator({ silent: true }), 350);
+      }
+    } catch (_) {
+      // Ignore transient errors
+    }
+  }
+
   function showCompareTapPulse(containerEl, pctX, pctY) {
     if (!containerEl) return;
     const dot = document.createElement('span');
@@ -1556,8 +1716,12 @@
     state.compare.statusIsError = false;
     const img = new Image();
     img.onload = () => {
+      const prevImg = state.compare.refImage;
+      const dimsChanged = !prevImg
+        || prevImg.naturalWidth !== img.naturalWidth
+        || prevImg.naturalHeight !== img.naturalHeight;
       state.compare.refImage = img;
-      if (softUpdate) {
+      if (softUpdate && !dimsChanged) {
         const $refImg = $compareWorkspace.querySelector('[data-compare-ref-img]');
         if ($refImg) {
           $refImg.src = dataUrl;
@@ -1599,9 +1763,13 @@
         return;
       }
       const blob = await res.blob();
+      const activeSim = state.compare.activeIosSim;
+      const refTitle = activeSim
+        ? `iOS Sim · ${activeSim.deviceModelName || activeSim.name}`
+        : 'iOS Simulator (Live)';
       const reader = new FileReader();
       reader.onload = () => {
-        loadCompareReference(reader.result, 'iOS Simulator (Live)', { softUpdate: Boolean(state.compare.refDataUrl) });
+        loadCompareReference(reader.result, refTitle, { softUpdate: Boolean(state.compare.refDataUrl) });
       };
       reader.readAsDataURL(blob);
     } catch (err) {
@@ -1664,6 +1832,22 @@
     const refImg = state.compare.refImage;
     const pikiBuf = simId ? window.PikiRenderer?.getFrameCanvas(simId) : null;
     if (!refImg || !pikiBuf || pikiBuf.width === 0 || pikiBuf.height === 0) return;
+
+    const snap = state.simStates.get(simId);
+    const pikiDevId = snap?.tree?.device?.id || snap?.deviceState?.deviceId || '';
+    const refAspect = refImg.naturalWidth / Math.max(1, refImg.naturalHeight);
+    const pikiAspect = pikiBuf.width / Math.max(1, pikiBuf.height);
+    const aspectMismatch = Math.abs(refAspect - pikiAspect) > 0.04;
+    if (aspectMismatch) {
+      const $m = $compareWorkspace.querySelector('[data-compare-metrics]');
+      if ($m) {
+        const unsupported = state.compare.iosSimsLoaded && !isPikiDeviceSupportedByXcode(pikiDevId);
+        $m.innerHTML = unsupported
+          ? `<span class="compare-score mid mono">Piki-only device</span><span class="mono">No Xcode sim for ${escapeHtml(DEVICE_LABEL_MAP[pikiDevId] || pikiDevId)}</span>`
+          : `<span class="compare-score mid mono">Different devices</span><span class="mono">Switch iOS Sim to compare</span>`;
+      }
+      return;
+    }
 
     const w = Math.min(pikiBuf.width, 402);
     const h = Math.max(1, Math.round((pikiBuf.height * w) / pikiBuf.width));
@@ -1800,6 +1984,43 @@
 
     const pikiMetaAttrs = `data-compare-piki-meta data-pt-w="${device.width}" data-pt-h="${device.height}" data-device-id="${escapeHtml(device.id || '')}" data-orientation="${escapeHtml(orientation)}" data-fold-mode="${escapeHtml(foldMode)}"`;
 
+    const activeIos = state.compare.activeIosSim;
+    const pikiNormId = normalizeCompareDeviceId(device.id || '');
+    const iosNormId = normalizeCompareDeviceId(activeIos?.pikiDeviceId || '');
+    const xcodeSupportsPikiDevice = isPikiDeviceSupportedByXcode(device.id || '');
+    const deviceMismatch = Boolean(activeIos && pikiNormId && iosNormId && pikiNormId !== iosNormId);
+    const pikiDeviceLabel = DEVICE_LABEL_MAP[device.id] || device.name || device.id;
+    const iosDeviceLabel = activeIos ? (activeIos.deviceModelName || activeIos.name) : 'iOS Simulator';
+
+    let syncBannerHtml = '';
+    if (state.compare.switchingIosDevice) {
+      syncBannerHtml = `
+        <div class="compare-status-banner info">
+          <span class="compare-spinner" aria-hidden="true"></span>
+          <span>Switching Apple iOS Simulator to <strong>${escapeHtml(state.compare.switchingIosLabel)}</strong>…</span>
+        </div>`;
+    } else if (state.compare.iosSimsLoaded && state.compare.iosSupported && !xcodeSupportsPikiDevice) {
+      const rtLabel = state.compare.iosRuntimeName || 'your installed Xcode runtime';
+      syncBannerHtml = `
+        <div class="compare-status-banner warn">
+          <span><strong>${escapeHtml(pikiDeviceLabel)}</strong> isn't included in Xcode (${escapeHtml(rtLabel)}), so the left Apple Simulator can't switch to it.</span>
+          <span class="compare-banner-actions">
+            <button id="btnCompareOpenSingle" class="compare-mini-action" type="button">View in Single Mode</button>
+            ${activeIos?.pikiDeviceId ? `<button id="btnCompareRevertPiki" class="compare-mini-action" type="button">Match ${escapeHtml(iosDeviceLabel)}</button>` : ''}
+          </span>
+        </div>`;
+    } else if (deviceMismatch && xcodeSupportsPikiDevice) {
+      syncBannerHtml = `
+        <div class="compare-status-banner warn">
+          <span>iOS Sim is <strong>${escapeHtml(iosDeviceLabel)}</strong> · Piki is <strong>${escapeHtml(pikiDeviceLabel)}</strong></span>
+          <span class="compare-banner-actions">
+            <button id="btnCompareSwitchIos" class="compare-mini-action primary" type="button">Switch iOS Sim to ${escapeHtml(pikiDeviceLabel)}</button>
+          </span>
+        </div>`;
+    } else if (state.compare.statusText) {
+      syncBannerHtml = `<div class="compare-status-banner ${state.compare.statusIsError ? 'error' : ''}">${escapeHtml(state.compare.statusText)}</div>`;
+    }
+
     const toolbarHtml = `
       <div class="compare-toolbar">
         <div class="segmented" role="group" aria-label="Compare visualization">
@@ -1808,22 +2029,31 @@
           <button data-cmp-mode="diff" class="${state.compare.mode === 'diff' ? 'active' : ''}" type="button">Diff Heatmap</button>
         </div>
         <button id="btnCaptureIOSSim" class="compare-btn primary" type="button">Capture iOS Sim</button>
+        <button id="btnToggleSyncDevice" class="compare-btn ${state.compare.syncDevice ? 'primary' : ''}" type="button" title="Automatically switch Apple iOS Simulator when changing Device Model or Appearance">${state.compare.syncDevice ? '● Sync Device' : 'Sync Device'}</button>
         <button id="btnToggleSyncTaps" class="compare-btn ${state.compare.syncTaps ? 'primary' : ''}" type="button" title="Forward clicks to both Piki and Apple iOS Simulator">${state.compare.syncTaps ? '● Sync Taps' : 'Sync Taps'}</button>
         <button id="btnToggleLiveSync" class="compare-btn ${state.compare.liveSync ? 'primary' : ''}" type="button" title="Auto-refresh Apple iOS Simulator every 1.2s">${state.compare.liveSync ? '● Live Sync' : 'Live Sync'}</button>
         <div class="compare-metrics" data-compare-metrics>
           ${hasRef ? '<span class="mono">Computing diff…</span>' : '<span class="mono">Capture iOS Sim to compute diff</span>'}
         </div>
       </div>
-      ${state.compare.statusText ? `<div class="compare-status-banner ${state.compare.statusIsError ? 'error' : ''}">${escapeHtml(state.compare.statusText)}</div>` : ''}
+      ${syncBannerHtml}
     `;
 
+    const switchingOverlayHtml = state.compare.switchingIosDevice
+      ? `<div class="compare-switching-overlay">
+           <span class="compare-spinner lg" aria-hidden="true"></span>
+           <strong>Switching to ${escapeHtml(state.compare.switchingIosLabel)}…</strong>
+           <span>Booting Xcode Simulator &amp; launching app</span>
+         </div>`
+      : '';
+
     const refBoxContent = hasRef
-      ? `<img data-compare-ref-img src="${state.compare.refDataUrl}" alt="${escapeHtml(state.compare.refLabel)}" />`
+      ? `<img data-compare-ref-img src="${state.compare.refDataUrl}" alt="${escapeHtml(state.compare.refLabel)}" />${switchingOverlayHtml}`
       : `<div class="compare-dropzone">
            <strong>No reference capture yet</strong>
            <p>Click <b>Capture iOS Sim</b> to grab a live frame from Xcode Simulator.</p>
            <button id="btnDropzoneCapture" class="compare-btn primary" type="button">Capture iOS Sim</button>
-         </div>`;
+         </div>${switchingOverlayHtml}`;
 
     let stageHtml = '';
     if (state.compare.mode === 'side-by-side') {
@@ -1901,12 +2131,31 @@
     });
     const $capBtn = document.getElementById('btnCaptureIOSSim');
     if ($capBtn) $capBtn.addEventListener('click', () => captureFromIOSSimulator());
+    const $syncDevBtn = document.getElementById('btnToggleSyncDevice');
+    if ($syncDevBtn) $syncDevBtn.addEventListener('click', toggleCompareSyncDevice);
     const $syncTapsBtn = document.getElementById('btnToggleSyncTaps');
     if ($syncTapsBtn) $syncTapsBtn.addEventListener('click', toggleCompareSyncTaps);
     const $syncBtn = document.getElementById('btnToggleLiveSync');
     if ($syncBtn) $syncBtn.addEventListener('click', toggleCompareLiveSync);
     const $dzCapBtn = document.getElementById('btnDropzoneCapture');
     if ($dzCapBtn) $dzCapBtn.addEventListener('click', () => captureFromIOSSimulator());
+    const $switchIosBtn = document.getElementById('btnCompareSwitchIos');
+    if ($switchIosBtn) {
+      $switchIosBtn.addEventListener('click', () => {
+        const scheme = snap?.deviceState?.colorScheme || 'dark';
+        switchIOSSimulatorToDevice(device.id, { appearance: scheme });
+      });
+    }
+    const $openSingleBtn = document.getElementById('btnCompareOpenSingle');
+    if ($openSingleBtn) {
+      $openSingleBtn.addEventListener('click', () => applyViewMode('single'));
+    }
+    const $revertPikiBtn = document.getElementById('btnCompareRevertPiki');
+    if ($revertPikiBtn && activeIos?.pikiDeviceId) {
+      $revertPikiBtn.addEventListener('click', () => {
+        sendAction(sim.id, { device: { _0: { setDevice: { _0: activeIos.pikiDeviceId } } } });
+      });
+    }
 
     // Make both screens interactive in Side-by-Side mode
     if (state.compare.mode === 'side-by-side') {
