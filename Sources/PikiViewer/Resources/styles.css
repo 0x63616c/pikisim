@@ -734,43 +734,6 @@ a {
     inset 0 -1px 1px rgba(0, 0, 0, 0.55);
 }
 
-.duo-crease {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 14px;
-  background: linear-gradient(
-    90deg,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.08) 38%,
-    rgba(255, 255, 255, 0.04) 50%,
-    rgba(0, 0, 0, 0.08) 62%,
-    rgba(0, 0, 0, 0) 100%
-  );
-  pointer-events: none;
-  z-index: 7;
-}
-
-.bezel-wrap.duo-inside.portrait .duo-crease {
-  top: 50%;
-  bottom: auto;
-  left: 0;
-  right: 0;
-  width: auto;
-  height: 14px;
-  transform: translateY(-50%);
-  background: linear-gradient(
-    180deg,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.08) 38%,
-    rgba(255, 255, 255, 0.04) 50%,
-    rgba(0, 0, 0, 0.08) 62%,
-    rgba(0, 0, 0, 0) 100%
-  );
-}
-
 .duo-hinge-cap {
   position: absolute;
   left: 50%;

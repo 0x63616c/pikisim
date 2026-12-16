@@ -651,7 +651,6 @@
             >
               <canvas class="screen-canvas" data-canvas-sim="${escapeHtml(sim.id)}"></canvas>
               ${dynamicIslandHtml}
-              ${isDuoInside ? `<div class="duo-crease" aria-hidden="true"></div>` : ''}
               ${(device.safeArea && device.safeArea.bottom > 0) ? `<div class="${homeIndicatorClass}"></div>` : ''}
               <div class="overlay-layer" data-overlay-sim="${escapeHtml(sim.id)}"></div>
             </div>
