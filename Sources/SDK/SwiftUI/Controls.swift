@@ -861,8 +861,28 @@ public struct ShareLink<LabelContent: View>: View, _PikiRenderable {
     public var body: Never { fatalError() }
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
+        if let customStyle = context.inheritedCustomButtonStyle {
+            let capturedLabel = label
+            let styledBody = customStyle({ ctx, lblPath in
+                pikiRenderView(capturedLabel, context: ctx, path: lblPath)
+            }, false, nil, context, path)
+            let node = RenderNode(
+                path: path,
+                kind: .button(
+                    labelText: styledBody.extractText(),
+                    style: .plain,
+                    role: nil,
+                    tintColor: context.inheritedTintColor ?? .blue,
+                    foregroundColor: context.effectiveForegroundColor(),
+                    action: {}
+                ),
+                children: [styledBody]
+            )
+            node.isDisabled = context.inheritedDisabled
+            return node
+        }
         let labelNode = pikiRenderView(label, context: context, path: "\(path)/label")
-        return RenderNode(
+        let node = RenderNode(
             path: path,
             kind: .button(
                 labelText: nil,
@@ -874,6 +894,8 @@ public struct ShareLink<LabelContent: View>: View, _PikiRenderable {
             ),
             children: [labelNode]
         )
+        node.isDisabled = context.inheritedDisabled
+        return node
     }
 }
 
@@ -909,12 +931,32 @@ public struct Link<LabelContent: View>: View, _PikiRenderable {
     public var body: Never { fatalError() }
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
+        if let customStyle = context.inheritedCustomButtonStyle {
+            let capturedLabel = label
+            let styledBody = customStyle({ ctx, lblPath in
+                pikiRenderView(capturedLabel, context: ctx, path: lblPath)
+            }, false, nil, context, path)
+            let node = RenderNode(
+                path: path,
+                kind: .button(
+                    labelText: styledBody.extractText(),
+                    style: .plain,
+                    role: nil,
+                    tintColor: context.inheritedTintColor ?? .blue,
+                    foregroundColor: context.effectiveForegroundColor(),
+                    action: {}
+                ),
+                children: [styledBody]
+            )
+            node.isDisabled = context.inheritedDisabled
+            return node
+        }
         let labelNode = pikiRenderView(label, context: context, path: "\(path)/label")
-        return RenderNode(
+        let node = RenderNode(
             path: path,
             kind: .button(
                 labelText: nil,
-                style: .plain,
+                style: context.inheritedButtonStyle,
                 role: nil,
                 tintColor: context.inheritedTintColor ?? .blue,
                 foregroundColor: context.effectiveForegroundColor(),
@@ -922,6 +964,8 @@ public struct Link<LabelContent: View>: View, _PikiRenderable {
             ),
             children: [labelNode]
         )
+        node.isDisabled = context.inheritedDisabled
+        return node
     }
 }
 

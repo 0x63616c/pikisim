@@ -551,8 +551,8 @@ public struct VerticalAlignment: Hashable, Sendable {
     public static let top = VerticalAlignment(piki: .top)
     public static let center = VerticalAlignment(piki: .center)
     public static let bottom = VerticalAlignment(piki: .bottom)
-    public static let firstTextBaseline = VerticalAlignment(piki: .center)
-    public static let lastTextBaseline = VerticalAlignment(piki: .center)
+    public static let firstTextBaseline = VerticalAlignment(piki: .top)
+    public static let lastTextBaseline = VerticalAlignment(piki: .bottom)
 }
 
 public struct Alignment: Hashable, Sendable {

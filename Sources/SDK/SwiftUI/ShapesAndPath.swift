@@ -1669,23 +1669,53 @@ public final class ImageRenderer<Content: View> {
     }
 
     public var cgImage: CGImage? {
-        let widthPt = max(1, Int((proposedSize.width ?? 100).rounded(.up)))
-        let heightPt = max(1, Int((proposedSize.height ?? 100).rounded(.up)))
-        let pxW = max(1, Int((CGFloat(widthPt) * scale).rounded(.up)))
-        let pxH = max(1, Int((CGFloat(heightPt) * scale).rounded(.up)))
+        let viewContent = self.content
+        let proposedW = proposedSize.width.map { Double($0) }
+        let proposedH = proposedSize.height.map { Double($0) }
+        let renderScale = max(1.0, Double(scale))
+        let opaque = isOpaque
+        let (pixels, pxW, pxH) = ViewHost.renderSnapshotRGBA(
+            proposedWidth: proposedW,
+            proposedHeight: proposedH,
+            scale: renderScale,
+            isOpaque: opaque,
+            colorScheme: .dark,
+            rootBuilder: {
+                guard let ctx = RenderContext.current else {
+                    return RenderNode(path: "root", kind: .empty)
+                }
+                return pikiRenderView(viewContent, context: ctx, path: "root")
+            }
+        )
+        guard pxW > 0, pxH > 0, pixels.count >= pxW * pxH * 4 else { return nil }
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: pxW,
-            height: pxH,
-            bitsPerComponent: 8,
-            bytesPerRow: pxW * 4,
-            space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
+        var premul = pixels
+        let count = pxW * pxH * 4
+        var i = 0
+        while i < count {
+            let a = Int(premul[i + 3])
+            if a < 255 {
+                premul[i] = UInt8((Int(premul[i]) * a + 127) / 255)
+                premul[i + 1] = UInt8((Int(premul[i + 1]) * a + 127) / 255)
+                premul[i + 2] = UInt8((Int(premul[i + 2]) * a + 127) / 255)
+            }
+            i += 4
         }
-        return ctx.makeImage()
+        return premul.withUnsafeMutableBytes { raw -> CGImage? in
+            guard let base = raw.baseAddress else { return nil }
+            guard let ctx = CGContext(
+                data: base,
+                width: pxW,
+                height: pxH,
+                bitsPerComponent: 8,
+                bytesPerRow: pxW * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return nil
+            }
+            return ctx.makeImage()
+        }
     }
 
     public var uiImage: UIImage? {

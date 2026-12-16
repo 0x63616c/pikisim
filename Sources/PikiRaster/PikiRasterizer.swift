@@ -39,15 +39,16 @@ public struct PikiRasterizer: Sendable {
 
     public func renderRGBA(
         displayList: DisplayList,
-        scaleOverride: Double? = nil
+        scaleOverride: Double? = nil,
+        backgroundOverride: PikiColor? = nil
     ) -> (pixels: [UInt8], width: Int, height: Int) {
         let scale = max(scaleOverride ?? displayList.scale, 1.0)
         let width = max(1, Int((displayList.width * scale).rounded()))
         let height = max(1, Int((displayList.height * scale).rounded()))
 
-        let bg = displayList.colorScheme == .dark
+        let bg = backgroundOverride ?? (displayList.colorScheme == .dark
             ? PikiColor.systemBackgroundDark
-            : PikiColor.systemBackgroundLight
+            : PikiColor.systemBackgroundLight)
 
         var canvas = RasterCanvas(
             width: width,
@@ -1676,6 +1677,59 @@ private struct RasterCanvas {
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 4 L21 19.5 H3 Z"/><line x1="12" y1="10" x2="12" y2="14.2"/><circle cx="12" cy="16.8" r="0.8" fill="#000"/>
+            </svg>
+            """
+        case "square.and.arrow.up", "square.and.arrow.up.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="15" x2="12" y2="3.5"/><polyline points="8 7.5 12 3.5 16 7.5"/>
+              <path d="M5.5 11.5 V19 C5.5 20.1 6.4 21 7.5 21 H16.5 C17.6 21 18.5 20.1 18.5 19 V11.5"/>
+            </svg>
+            """
+        case "person.badge.plus", "person.crop.circle.badge.plus":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="8" r="3.4"/>
+              <path d="M3.5 19.5 C4 16 6.7 14 10 14 C12.2 14 14.1 14.9 15.2 16.4"/>
+              <line x1="18.5" y1="12.5" x2="18.5" y2="19.5"/><line x1="15" y1="16" x2="22" y2="16"/>
+            </svg>
+            """
+        case "arrow.up.right":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="6.5" y1="17.5" x2="17.5" y2="6.5"/><polyline points="9 6.5 17.5 6.5 17.5 15"/>
+            </svg>
+            """
+        case "envelope", "envelope.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="5.5" width="17" height="13" rx="2"/>
+              <polyline points="4.5 6.8 12 13 19.5 6.8"/>
+            </svg>
+            """
+        case "doc.text", "doc.text.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3.5 H14 L18.5 8 V20.5 H6 Z"/>
+              <line x1="9" y1="11.5" x2="15.5" y2="11.5"/><line x1="9" y1="15" x2="15.5" y2="15"/>
+            </svg>
+            """
+        case "shield", "shield.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3.5 L19 6.5 V12 C19 16.5 15.8 19.8 12 21 C8.2 19.8 5 16.5 5 12 V6.5 Z"/>
+            </svg>
+            """
+        case "checkmark.square", "checkmark.square.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="3"/><polyline points="8.2 12.2 10.8 14.8 16 9.4"/>
+            </svg>
+            """
+        case "square":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="3"/>
             </svg>
             """
         case "wifi":

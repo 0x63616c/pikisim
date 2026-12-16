@@ -1285,7 +1285,14 @@ public extension View {
 
     func textSelection<S: TextSelectability>(_ selectability: S) -> some View { self }
     func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> some View { self }
-    func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View { self }
+    func tabViewStyle<S: TabViewStyle>(_ style: S) -> some View {
+        let isPage = (style is PageTabViewStyle)
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            if isPage { child.hideTabBar = true }
+            return child
+        }
+    }
     func datePickerStyle<S: DatePickerStyle>(_ style: S) -> some View { self }
 
     func sensoryFeedback<T: Equatable>(_ feedback: SensoryFeedback, trigger: T) -> some View { self }

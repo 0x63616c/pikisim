@@ -121,11 +121,19 @@ public protocol App {
 extension App {
     public static func main() {
         let appName = String(describing: Self.self)
+        var cachedApp: Self? = nil
         PikiRuntimeHost.run(appName: appName) {
             guard let ctx = RenderContext.current else {
                 return RenderNode(path: "root", kind: .empty)
             }
-            let app = Self()
+            let app: Self
+            if let existing = cachedApp {
+                app = existing
+            } else {
+                let created = Self()
+                cachedApp = created
+                app = created
+            }
             ctx.installProperties(of: app, at: "app")
             return pikiRenderScene(app.body, context: ctx, path: "root")
         }
@@ -141,7 +149,8 @@ public func pikiMakeAppHost<A: App>(
     syncDeviceStore: Bool = false,
     stateStore: StateStore = StateStore()
 ) -> ViewHost {
-    ViewHost(
+    var cachedApp: A? = nil
+    return ViewHost(
         appName: String(describing: appType),
         device: device,
         colorScheme: colorScheme,
@@ -152,7 +161,14 @@ public func pikiMakeAppHost<A: App>(
             guard let ctx = RenderContext.current else {
                 return RenderNode(path: "root", kind: .empty)
             }
-            let app = A()
+            let app: A
+            if let existing = cachedApp {
+                app = existing
+            } else {
+                let created = A()
+                cachedApp = created
+                app = created
+            }
             ctx.installProperties(of: app, at: "app")
             return pikiRenderScene(app.body, context: ctx, path: "root")
         }

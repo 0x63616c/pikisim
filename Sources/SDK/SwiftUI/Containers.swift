@@ -391,7 +391,7 @@ public struct NavigationStack<Data, Root: View>: View, _PikiRenderable {
 
         let activeTitle = activeNode.findNavigationTitle()
         let toolbar = activeNode.collectToolbarItems()
-        return RenderNode(
+        let navNode = RenderNode(
             path: path,
             kind: .navigationStack(
                 title: activeTitle,
@@ -403,6 +403,10 @@ public struct NavigationStack<Data, Root: View>: View, _PikiRenderable {
             ),
             children: [activeNode]
         )
+        if rootNode.wantsHideTabBar() || activeNode.wantsHideTabBar() {
+            navNode.hideTabBar = true
+        }
+        return navNode
     }
 }
 

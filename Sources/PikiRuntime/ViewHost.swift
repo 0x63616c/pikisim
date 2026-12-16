@@ -2295,4 +2295,71 @@ public final class ViewHost: @unchecked Sendable {
             }
         }
     }
+
+    /// Offscreen snapshot rasterizer backing `SwiftUI.ImageRenderer`.
+    public static func renderSnapshotRGBA(
+        proposedWidth: Double?,
+        proposedHeight: Double?,
+        scale: Double,
+        isOpaque: Bool,
+        colorScheme: ColorSchemeMode = .dark,
+        rootBuilder: @escaping () -> RenderNode
+    ) -> (pixels: [UInt8], width: Int, height: Int) {
+        let probeHost = ViewHost(
+            appName: "ImageRenderer",
+            device: DeviceProfile(
+                id: "offscreen",
+                name: "Offscreen",
+                width: max(1, proposedWidth ?? 402),
+                height: max(1, proposedHeight ?? 874),
+                scale: max(1.0, scale),
+                safeArea: .zero,
+                cornerRadius: 0,
+                hasDynamicIsland: false
+            ),
+            colorScheme: colorScheme,
+            includeDeviceChrome: false,
+            syncDeviceStore: false,
+            rootBuilder: rootBuilder
+        )
+        let ctx = RenderContext(
+            stateStore: probeHost.stateStore,
+            host: probeHost,
+            device: probeHost.device,
+            colorScheme: colorScheme
+        )
+        let rootNode = RenderContext.$current.withValue(ctx) {
+            rootBuilder()
+        }
+
+        let engine = LayoutEngine(
+            rasterizer: probeHost.rasterizer,
+            scrollOffsetProvider: { _ in .zero },
+            scrollOffsetClamper: { _, offset, _, _ in offset }
+        )
+        let measured = engine.measure(
+            rootNode,
+            proposed: ProposedViewSize(width: proposedWidth, height: proposedHeight)
+        )
+        let finalW = max(1.0, (proposedWidth ?? (measured.width > 0 ? measured.width : 100)).rounded(.up))
+        let finalH = max(1.0, (proposedHeight ?? (measured.height > 0 ? measured.height : 100)).rounded(.up))
+        probeHost.device = DeviceProfile(
+            id: "offscreen",
+            name: "Offscreen",
+            width: finalW,
+            height: finalH,
+            scale: max(1.0, scale),
+            safeArea: .zero,
+            cornerRadius: 0,
+            hasDynamicIsland: false
+        )
+        probeHost.render()
+        guard let dl = probeHost.currentDisplayList else {
+            return ([], 0, 0)
+        }
+        let bg: PikiColor? = isOpaque
+            ? (colorScheme == .dark ? .black : .white)
+            : .clear
+        return probeHost.rasterizer.renderRGBA(displayList: dl, scaleOverride: max(1.0, scale), backgroundOverride: bg)
+    }
 }
