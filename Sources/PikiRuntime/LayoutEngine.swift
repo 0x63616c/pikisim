@@ -301,6 +301,9 @@ public final class LayoutEngine: @unchecked Sendable {
             return measureSingleOrVStack(node.children, proposed: proposed)
 
         case .safeAreaInset(let edge, _, let spacing, let insetNode):
+            if Self.wrapsTabView(node.children) {
+                return measureSingleOrVStack(node.children, proposed: proposed)
+            }
             switch edge {
             case .top, .bottom:
                 let insetSize = measure(
@@ -503,7 +506,26 @@ public final class LayoutEngine: @unchecked Sendable {
 
     // MARK: - Pass 2: Layout
 
-    public func layout(_ node: RenderNode, in rect: PikiRect) {
+    public func layout(_ node: RenderNode, in rawRect: PikiRect) {
+        let rect: PikiRect
+        if let pos = node.position {
+            let sz = measure(node, proposed: ProposedViewSize(width: rawRect.width, height: rawRect.height))
+            rect = PikiRect(
+                x: rawRect.minX + pos.x - sz.width * 0.5 + node.offset.x,
+                y: rawRect.minY + pos.y - sz.height * 0.5 + node.offset.y,
+                width: sz.width,
+                height: sz.height
+            )
+        } else if node.offset.x != 0 || node.offset.y != 0 {
+            rect = PikiRect(
+                x: rawRect.minX + node.offset.x,
+                y: rawRect.minY + node.offset.y,
+                width: rawRect.width,
+                height: rawRect.height
+            )
+        } else {
+            rect = rawRect
+        }
         node.frame = rect
 
         switch node.kind {
@@ -857,6 +879,28 @@ public final class LayoutEngine: @unchecked Sendable {
             layout(overlayNode, in: ovRect)
 
         case .safeAreaInset(let edge, let alignment, let spacing, let insetNode):
+            if Self.wrapsTabView(node.children) {
+                layoutSingleOrVStack(node.children, in: rect)
+                let insetSize: PikiSize
+                let insetSlot: PikiRect
+                switch edge {
+                case .top:
+                    insetSize = measure(insetNode, proposed: ProposedViewSize(width: rect.width, height: nil), axisHint: .vertical)
+                    insetSlot = PikiRect(x: rect.minX, y: rect.minY, width: rect.width, height: insetSize.height)
+                case .bottom:
+                    insetSize = measure(insetNode, proposed: ProposedViewSize(width: rect.width, height: nil), axisHint: .vertical)
+                    insetSlot = PikiRect(x: rect.minX, y: rect.maxY - insetSize.height, width: rect.width, height: insetSize.height)
+                case .leading:
+                    insetSize = measure(insetNode, proposed: ProposedViewSize(width: nil, height: rect.height), axisHint: .horizontal)
+                    insetSlot = PikiRect(x: rect.minX, y: rect.minY, width: insetSize.width, height: rect.height)
+                case .trailing:
+                    insetSize = measure(insetNode, proposed: ProposedViewSize(width: nil, height: rect.height), axisHint: .horizontal)
+                    insetSlot = PikiRect(x: rect.maxX - insetSize.width, y: rect.minY, width: insetSize.width, height: rect.height)
+                }
+                let insetRect = alignedRect(size: insetSize, in: insetSlot, alignment: alignment)
+                layout(insetNode, in: insetRect)
+                return
+            }
             let prevSafe = safeAreaBounds
             let eps = 1.5
             switch edge {
@@ -1383,9 +1427,25 @@ public final class LayoutEngine: @unchecked Sendable {
         return PikiRect(x: x, y: y, width: size.width, height: size.height)
     }
 
+    private static func wrapsTabView(_ nodes: [RenderNode]) -> Bool {
+        for node in nodes {
+            switch node.kind {
+            case .tabView:
+                return true
+            case .group, .background, .overlay, .safeAreaInset, .frame, .padding:
+                if wrapsTabView(node.children) { return true }
+            default:
+                continue
+            }
+        }
+        return false
+    }
+
     public func buttonPadding(for style: PikiButtonStyleKind) -> PikiEdgeInsets {
         switch style {
-        case .plain, .borderless:
+        case .plain:
+            return PikiEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+        case .borderless:
             return PikiEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .automatic:
             return PikiEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)

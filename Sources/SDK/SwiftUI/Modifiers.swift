@@ -166,10 +166,34 @@ public extension View {
         }
     }
     func layoutPriority(_ value: Double) -> some View { self }
-    func offset(x: CGFloat = 0, y: CGFloat = 0) -> some View { self }
-    func offset(_ offset: CGSize) -> some View { self }
-    func position(x: CGFloat = 0, y: CGFloat = 0) -> some View { self }
-    func position(_ position: CGPoint) -> some View { self }
+    func offset(x: CGFloat = 0, y: CGFloat = 0) -> some View {
+        let dx = Double(x)
+        let dy = Double(y)
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            child.offset.x += dx
+            child.offset.y += dy
+            return child
+        }
+    }
+
+    func offset(_ offset: CGSize) -> some View {
+        self.offset(x: offset.width, y: offset.height)
+    }
+
+    func position(x: CGFloat = 0, y: CGFloat = 0) -> some View {
+        let px = Double(x)
+        let py = Double(y)
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            child.position = PikiPoint(x: px, y: py)
+            return child
+        }
+    }
+
+    func position(_ position: CGPoint) -> some View {
+        self.position(x: position.x, y: position.y)
+    }
 }
 
 // MARK: - Background, Overlay & Visual Modifiers

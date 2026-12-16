@@ -569,7 +569,14 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, _PikiRende
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let built = pikiRenderView(content, context: context, path: "\(path)/content")
-        let tabNodes = built.flattenedChildren()
+        let tabNodes: [RenderNode]
+        if case .group = built.kind {
+            tabNodes = built.flattenedChildren()
+        } else if case .empty = built.kind {
+            tabNodes = []
+        } else {
+            tabNodes = [built]
+        }
 
         let storeKey = "\(path):tabSelection"
         let currentIndex: Int

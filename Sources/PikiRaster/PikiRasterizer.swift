@@ -1525,12 +1525,20 @@ private struct RasterCanvas {
               <circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/>
             </svg>
             """
-        case "slider.horizontal.3", "line.3.horizontal.decrease", "line.3.horizontal.decrease.circle":
+        case "slider.horizontal.3":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6.5" x2="7.2" y2="6.5"/><circle cx="9.6" cy="6.5" r="2.3"/><line x1="12" y1="6.5" x2="21" y2="6.5"/>
+              <line x1="3" y1="12" x2="12.2" y2="12"/><circle cx="14.6" cy="12" r="2.3"/><line x1="17" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="17.5" x2="7.7" y2="17.5"/><circle cx="10.1" cy="17.5" r="2.3"/><line x1="12.5" y1="17.5" x2="21" y2="17.5"/>
+            </svg>
+            """
+        case "line.3.horizontal.decrease", "line.3.horizontal.decrease.circle":
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round">
-              <line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="#000"/>
-              <line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="#000"/>
-              <line x1="4" y1="17" x2="20" y2="17"/><circle cx="10" cy="17" r="2" fill="#000"/>
+              <line x1="3.5" y1="7" x2="20.5" y2="7"/>
+              <line x1="6.5" y1="12" x2="17.5" y2="12"/>
+              <line x1="9.5" y1="17" x2="14.5" y2="17"/>
             </svg>
             """
         case "heart":

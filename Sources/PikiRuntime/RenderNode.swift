@@ -293,6 +293,8 @@ public final class RenderNode: @unchecked Sendable {
     public var opacity: Double = 1.0
     public var isDisabled: Bool = false
     public var ignoresSafeArea: Bool = false
+    public var offset: PikiPoint = .zero
+    public var position: PikiPoint? = nil
 
     // Semantic / accessibility metadata
     public var accessibilityIdentifier: String?
@@ -373,6 +375,8 @@ public final class RenderNode: @unchecked Sendable {
             && !hideNavBackButton
             && !isPrincipalToolbarItem
             && scrollContentMargins == .zero
+            && offset == .zero
+            && position == nil
             && accessibilityIdentifier == nil
             && accessibilityLabel == nil
     }

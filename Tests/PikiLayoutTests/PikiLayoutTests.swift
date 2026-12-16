@@ -456,4 +456,92 @@ final class PikiLayoutTests: XCTestCase {
         assertRect(bgFrame, expected: PikiRect(x: 0, y: 0, width: 402, height: 874), accuracy: 1.5)
         XCTAssertEqual(barFrame?.maxY ?? 0, 840, accuracy: 1.5)
     }
+
+    func testPlainAndCustomButtonStyleAddZeroImplicitPadding() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 100),
+            includeDeviceChrome: false
+        ) {
+            HStack(spacing: 8) {
+                Button(action: {}) {
+                    Color.red.frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn1")
+
+                Button(action: {}) {
+                    Color.blue.frame(width: 50, height: 40)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn2")
+            }
+            .frame(width: 300, height: 100, alignment: .topLeading)
+        }
+
+        let tree = host.describe()
+        let f1 = findById("btn1", in: tree)?.frame
+        let f2 = findById("btn2", in: tree)?.frame
+        assertRect(f1, expected: PikiRect(x: 0, y: 0, width: 40, height: 40), accuracy: 0.5)
+        assertRect(f2, expected: PikiRect(x: 48, y: 0, width: 50, height: 40), accuracy: 0.5)
+    }
+
+    func testTabViewSafeAreaInsetFloatsWithoutShrinkingTabContent() {
+        let host = pikiMakeViewHost(
+            device: .iPhone17Pro,
+            includeDeviceChrome: true
+        ) {
+            TabView {
+                VStack {
+                    Text("Vault Content")
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottomTrailing) {
+                    Color.green
+                        .frame(width: 44, height: 44)
+                        .accessibilityIdentifier("fab")
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 16 + 72)
+                }
+                .toolbarVisibility(.hidden, for: .tabBar)
+                .tabItem { Text("Vault") }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Color.black
+                    .frame(height: 64)
+                    .accessibilityIdentifier("floating_tab_bar")
+                    .padding(.bottom, 8)
+            }
+        }
+
+        let tree = host.describe()
+        let fab = findById("fab", in: tree)?.frame
+        let bar = findById("floating_tab_bar", in: tree)?.frame
+        XCTAssertNotNil(fab)
+        XCTAssertNotNil(bar)
+        // Floating bar pill sits 8pt above the bottom of safe area (maxY = 840 - 8 = 832)
+        XCTAssertEqual(bar?.maxY ?? 0, 832, accuracy: 1.5)
+        // FAB sits 16pt above the 72pt floating bar (maxY = 840 - 72 - 16 = 752), NOT double-lifted!
+        XCTAssertEqual(fab?.maxY ?? 0, 752, accuracy: 1.5)
+        XCTAssertEqual(fab?.maxX ?? 0, 402 - 16, accuracy: 1.5)
+    }
+
+    func testOffsetShiftsRenderedFrameWithoutChangingMeasuredSize() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 200),
+            includeDeviceChrome: false
+        ) {
+            ZStack(alignment: .topLeading) {
+                Color.blue
+                Color.red
+                    .frame(width: 60, height: 40)
+                    .offset(x: 30, y: 50)
+                    .accessibilityIdentifier("shifted")
+            }
+            .frame(width: 200, height: 200)
+        }
+
+        let tree = host.describe()
+        assertRect(findById("shifted", in: tree)?.frame, expected: PikiRect(x: 30, y: 50, width: 60, height: 40), accuracy: 0.5)
+    }
 }

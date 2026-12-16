@@ -966,15 +966,15 @@ public protocol InsettableShape: Shape {
 
 public extension InsettableShape {
     func strokeBorder<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
-        inset(by: lineWidth / 2).stroke(content, lineWidth: lineWidth)
+        stroke(content, lineWidth: lineWidth).padding(lineWidth / 2)
     }
 
     func strokeBorder<S: ShapeStyle>(_ content: S, style: StrokeStyle, antialiased: Bool = true) -> some View {
-        inset(by: style.lineWidth / 2).stroke(content, style: style)
+        stroke(content, style: style).padding(style.lineWidth / 2)
     }
 
     func strokeBorder(lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
-        inset(by: lineWidth / 2).stroke(Color.primary, lineWidth: lineWidth)
+        stroke(Color.primary, lineWidth: lineWidth).padding(lineWidth / 2)
     }
 }
 
