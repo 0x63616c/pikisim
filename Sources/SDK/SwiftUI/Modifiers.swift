@@ -431,9 +431,17 @@ public extension View {
 
     func aspectRatio(_ aspectRatio: CGFloat? = nil, contentMode: ContentMode) -> some View {
         let modeStr = (contentMode == .fill) ? "aspectFill" : "aspectFit"
-        return _PikiModifierView(content: self) { _, _, renderChild in
+        let ratioVal = aspectRatio.map(Double.init)
+        return _PikiModifierView(content: self) { _, path, renderChild in
             let child = renderChild()
             Self.applyImageContentMode(modeStr, to: child)
+            if let ratioVal, ratioVal > 0 {
+                return RenderNode(
+                    path: path,
+                    kind: .aspectRatio(ratio: ratioVal, contentMode: modeStr),
+                    children: [child]
+                )
+            }
             return child
         }
     }
@@ -463,7 +471,33 @@ public extension View {
             return renderChild()
         }
     }
-    func toggleStyle<S: ToggleStyle>(_ style: S) -> some View { self }
+    func toggleStyle<S: ToggleStyle>(_ style: S) -> some View {
+        let isBuiltIn = (style is AutomaticToggleStyle)
+            || (style is SwitchToggleStyle)
+            || (style is ButtonToggleStyle)
+        return _PikiModifierView(content: self) { context, _, renderChild in
+            let prevCustom = context.inheritedCustomToggleStyle
+            if isBuiltIn {
+                context.inheritedCustomToggleStyle = nil
+            } else {
+                context.inheritedCustomToggleStyle = { labelBuilder, getIsOn, setIsOn, ctx, tglPath in
+                    let styleCopy = style
+                    ctx.installProperties(of: styleCopy, at: "\(tglPath)/style")
+                    let config = ToggleStyleConfiguration(
+                        labelBuilder: labelBuilder,
+                        isOn: Binding(get: getIsOn, set: setIsOn)
+                    )
+                    let saved = ctx.inheritedCustomToggleStyle
+                    ctx.inheritedCustomToggleStyle = nil
+                    defer { ctx.inheritedCustomToggleStyle = saved }
+                    let styledView = styleCopy.makeBody(configuration: config)
+                    return pikiRenderView(styledView, context: ctx, path: "\(tglPath)/body")
+                }
+            }
+            defer { context.inheritedCustomToggleStyle = prevCustom }
+            return renderChild()
+        }
+    }
     func scrollContentBackground(_ visibility: Visibility) -> some View { self }
     func contentShape<S: Shape>(_ shape: S, eoFill: Bool = false) -> some View { self }
     func contentShape<S: Shape>(_ kind: ContentShapeKinds, _ shape: S, eoFill: Bool = false) -> some View { self }

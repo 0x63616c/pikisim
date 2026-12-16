@@ -192,11 +192,81 @@ public struct _LayoutContainerView<L: Layout, Content: View>: View, _PikiRendera
         let child = pikiRenderView(content, context: context, path: "\(path)/0")
         let children: [RenderNode]
         if case .group = child.kind, child.hasNoWrapperEffects {
-            children = child.children
+            children = child.flattenedChildren()
         } else {
             children = [child]
         }
-        return RenderNode(path: path, kind: .vstack(alignment: .center, spacing: 0), children: children)
+        let layoutValue = self.layout
+        let childCount = children.count
+
+        let measureClosure: (
+            PikiCustomLayoutProposal,
+            @escaping (Int, PikiCustomLayoutProposal) -> PikiSize
+        ) -> PikiSize = { proposal, measureChild in
+            let subviews = LayoutSubviews((0..<childCount).map { i in
+                LayoutSubview(
+                    id: i,
+                    measure: { subProp in
+                        let res = measureChild(i, PikiCustomLayoutProposal(
+                            width: subProp.width.map(Double.init),
+                            height: subProp.height.map(Double.init)
+                        ))
+                        return CGSize(width: res.width, height: res.height)
+                    }
+                )
+            })
+            var cache = layoutValue.makeCache(subviews: subviews)
+            let swiftProp = ProposedViewSize(
+                width: proposal.width.map { CGFloat($0) },
+                height: proposal.height.map { CGFloat($0) }
+            )
+            let sz = layoutValue.sizeThatFits(proposal: swiftProp, subviews: subviews, cache: &cache)
+            return PikiSize(width: Double(sz.width), height: Double(sz.height))
+        }
+
+        let placeClosure: (
+            PikiRect,
+            PikiCustomLayoutProposal,
+            @escaping (Int, PikiCustomLayoutProposal) -> PikiSize,
+            @escaping (Int, PikiPoint, PikiPoint, PikiCustomLayoutProposal) -> Void
+        ) -> Void = { bounds, proposal, measureChild, placeChild in
+            let subviews = LayoutSubviews((0..<childCount).map { i in
+                LayoutSubview(
+                    id: i,
+                    measure: { subProp in
+                        let res = measureChild(i, PikiCustomLayoutProposal(
+                            width: subProp.width.map(Double.init),
+                            height: subProp.height.map(Double.init)
+                        ))
+                        return CGSize(width: res.width, height: res.height)
+                    },
+                    place: { pt, anchor, subProp in
+                        placeChild(
+                            i,
+                            PikiPoint(x: Double(pt.x), y: Double(pt.y)),
+                            PikiPoint(x: Double(anchor.x), y: Double(anchor.y)),
+                            PikiCustomLayoutProposal(
+                                width: subProp.width.map(Double.init),
+                                height: subProp.height.map(Double.init)
+                            )
+                        )
+                    }
+                )
+            })
+            var cache = layoutValue.makeCache(subviews: subviews)
+            let cgBounds = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
+            let swiftProp = ProposedViewSize(
+                width: proposal.width.map { CGFloat($0) },
+                height: proposal.height.map { CGFloat($0) }
+            )
+            layoutValue.placeSubviews(in: cgBounds, proposal: swiftProp, subviews: subviews, cache: &cache)
+        }
+
+        return RenderNode(
+            path: path,
+            kind: .customLayout(measure: measureClosure, place: placeClosure),
+            children: children
+        )
     }
 }
 
@@ -506,8 +576,12 @@ public extension View {
 
     func preference<K: PreferenceKey>(key: K.Type = K.self, value: K.Value) -> some View {
         _PikiModifierView(content: self) { context, _, renderChild in
-            context.environment.values[ObjectIdentifier(K.self)] = value
-            return renderChild()
+            let child = renderChild()
+            let keyID = ObjectIdentifier(K.self)
+            var current = (context.preferences[keyID] as? K.Value) ?? K.defaultValue
+            K.reduce(value: &current) { value }
+            context.preferences[keyID] = current
+            return child
         }
     }
 
@@ -516,9 +590,21 @@ public extension View {
         perform action: @escaping (K.Value) -> Void
     ) -> some View where K.Value: Equatable {
         _PikiModifierView(content: self) { context, path, renderChild in
+            let keyID = ObjectIdentifier(K.self)
+            let outerPrev = context.preferences.removeValue(forKey: keyID)
             let child = renderChild()
-            let val = (context.environment.values[ObjectIdentifier(K.self)] as? K.Value) ?? K.defaultValue
-            context.registerOnChange(path: "\(path)/pref", value: val, initial: false) { _, newValue in
+            let val = (context.preferences[keyID] as? K.Value) ?? K.defaultValue
+            // Propagate reduced preference upward to any ancestor listener as well.
+            if let outerVal = outerPrev as? K.Value {
+                var merged = outerVal
+                K.reduce(value: &merged) { val }
+                context.preferences[keyID] = merged
+            }
+            context.registerOnChange(
+                path: "\(path)/pref:\(keyID)",
+                value: val,
+                initial: val != K.defaultValue
+            ) { _, newValue in
                 action(newValue)
             }
             return child

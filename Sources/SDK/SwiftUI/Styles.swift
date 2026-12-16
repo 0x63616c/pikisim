@@ -197,6 +197,12 @@ public struct ToggleStyleConfiguration {
         self._isOn = isOn
         self.isMixed = isMixed
     }
+
+    init(labelBuilder: @escaping (RenderContext, String) -> RenderNode, isOn: Binding<Bool>, isMixed: Bool = false) {
+        self.label = Label(renderFn: labelBuilder)
+        self._isOn = isOn
+        self.isMixed = isMixed
+    }
 }
 
 public protocol ToggleStyle {
@@ -516,7 +522,14 @@ public extension View {
             return renderChild()
         }
     }
-    func labelsHidden() -> some View { self }
+    func labelsHidden() -> some View {
+        _PikiModifierView(content: self) { context, _, renderChild in
+            let prev = context.inheritedLabelsHidden
+            context.inheritedLabelsHidden = true
+            defer { context.inheritedLabelsHidden = prev }
+            return renderChild()
+        }
+    }
     func progressViewStyle<S: ProgressViewStyle>(_ style: S) -> some View { self }
     func pickerStyle<S: PickerStyle>(_ style: S) -> some View { self }
     func controlSize(_ controlSize: ControlSize) -> some View {

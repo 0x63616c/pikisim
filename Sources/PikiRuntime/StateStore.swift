@@ -211,6 +211,8 @@ public final class RenderContext: @unchecked Sendable {
     public var inheritedForegroundColor: PikiColor?
     public var inheritedButtonStyle: PikiButtonStyleKind
     public var inheritedCustomButtonStyle: ((_ labelBuilder: @escaping (RenderContext, String) -> RenderNode, _ isPressed: Bool, _ role: PikiButtonRole?, _ context: RenderContext, _ path: String) -> RenderNode)?
+    public var inheritedCustomToggleStyle: ((_ labelBuilder: @escaping (RenderContext, String) -> RenderNode, _ getIsOn: @escaping () -> Bool, _ setIsOn: @escaping (Bool) -> Void, _ context: RenderContext, _ path: String) -> RenderNode)?
+    public var inheritedLabelsHidden: Bool
     public var inToolbar: Bool
     public var inheritedTextAlignment: TextAlignmentMode
     public var inheritedLineLimit: Int?
@@ -221,6 +223,7 @@ public final class RenderContext: @unchecked Sendable {
 
     // Collected during a render pass
     public var presentations: [PikiPresentationSpec] = []
+    public var preferences: [ObjectIdentifier: Any] = [:]
     public var activePaths: Set<String> = []
     public var onAppearHandlers: [String: () -> Void] = [:]
     public var onDisappearHandlers: [String: () -> Void] = [:]
@@ -247,6 +250,8 @@ public final class RenderContext: @unchecked Sendable {
         self.inheritedForegroundColor = nil
         self.inheritedButtonStyle = .automatic
         self.inheritedCustomButtonStyle = nil
+        self.inheritedCustomToggleStyle = nil
+        self.inheritedLabelsHidden = false
         self.inToolbar = false
         self.inheritedTextAlignment = .leading
         self.inheritedLineLimit = nil

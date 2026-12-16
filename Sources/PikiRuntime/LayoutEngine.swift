@@ -215,6 +215,52 @@ public final class LayoutEngine: @unchecked Sendable {
                 height: axes.contains(.vertical) ? (targetH ?? childSize.height) : childSize.height
             )
 
+        case .aspectRatio(let ratio, let contentMode):
+            guard let ratio, ratio > 0 else {
+                return measureSingleOrVStack(node.children, proposed: proposed)
+            }
+            let pw = proposed.width.flatMap { $0.isFinite ? $0 : nil }
+            let ph = proposed.height.flatMap { $0.isFinite ? $0 : nil }
+            let targetW: Double
+            let targetH: Double
+            if let pw, let ph {
+                if contentMode.lowercased() == "aspectfill" {
+                    let w = max(pw, ph * ratio)
+                    targetW = w
+                    targetH = w / ratio
+                } else {
+                    let w = min(pw, ph * ratio)
+                    targetW = w
+                    targetH = w / ratio
+                }
+            } else if let pw {
+                targetW = pw
+                targetH = pw / ratio
+            } else if let ph {
+                targetH = ph
+                targetW = ph * ratio
+            } else {
+                let child = measureSingleOrVStack(node.children, proposed: proposed)
+                let baseW = child.width > 0 ? child.width : (child.height > 0 ? child.height * ratio : 100)
+                targetW = baseW
+                targetH = baseW / ratio
+            }
+            return PikiSize(width: max(0, targetW), height: max(0, targetH))
+
+        case .customLayout(let measureFn, _):
+            let children = node.children
+            let prop = PikiCustomLayoutProposal(
+                width: proposed.width.flatMap { $0.isFinite ? $0 : nil },
+                height: proposed.height.flatMap { $0.isFinite ? $0 : nil }
+            )
+            return measureFn(prop) { idx, subProp in
+                guard idx >= 0 && idx < children.count else { return .zero }
+                return self.measure(
+                    children[idx],
+                    proposed: ProposedViewSize(width: subProp.width, height: subProp.height)
+                )
+            }
+
         case .viewThatFits(let axes):
             let candidates = node.children
             guard !candidates.isEmpty else { return .zero }
@@ -325,7 +371,9 @@ public final class LayoutEngine: @unchecked Sendable {
             }
             let naturalW = (labelSize.width > 0 ? labelSize.width + gap : 0) + switchW
             let w: Double
-            if let pw = proposed.width, pw.isFinite {
+            if labelSize.width <= 0.001 {
+                w = switchW
+            } else if let pw = proposed.width, pw.isFinite {
                 w = max(naturalW, pw) == naturalW ? min(naturalW, pw) : pw
             } else {
                 w = naturalW
@@ -626,7 +674,7 @@ public final class LayoutEngine: @unchecked Sendable {
             if isFullScreen {
                 cardRect = rect
             } else {
-                let topInset = min(96.0, rect.height * 0.12)
+                let topInset = (safeAreaBounds?.minY ?? 62.0) + 10.0
                 cardRect = PikiRect(
                     x: rect.minX,
                     y: rect.minY + topInset,
@@ -635,13 +683,7 @@ public final class LayoutEngine: @unchecked Sendable {
                 )
             }
             node.sheetCardFrame = cardRect
-            let grabberOffset = isFullScreen ? 0.0 : 20.0
-            let innerRect = PikiRect(
-                x: cardRect.minX,
-                y: cardRect.minY + grabberOffset,
-                width: cardRect.width,
-                height: max(0, cardRect.height - grabberOffset)
-            )
+            let innerRect = cardRect
             if let child = node.children.first {
                 let sz = measure(child, proposed: ProposedViewSize(width: innerRect.width, height: innerRect.height))
                 let placed = alignedRect(size: sz, in: innerRect, alignment: .top)
@@ -702,6 +744,34 @@ public final class LayoutEngine: @unchecked Sendable {
             let childSize = measureSingleOrVStack(node.children, proposed: proposed)
             let childRect = alignedRect(size: childSize, in: rect, alignment: alignment)
             layoutSingleOrVStack(node.children, in: childRect)
+
+        case .aspectRatio:
+            layoutSingleOrVStack(node.children, in: rect)
+
+        case .customLayout(_, let placeFn):
+            let children = node.children
+            let prop = PikiCustomLayoutProposal(width: rect.width, height: rect.height)
+            placeFn(
+                rect,
+                prop,
+                { idx, subProp in
+                    guard idx >= 0 && idx < children.count else { return .zero }
+                    return self.measure(
+                        children[idx],
+                        proposed: ProposedViewSize(width: subProp.width, height: subProp.height)
+                    )
+                },
+                { idx, pos, anchor, subProp in
+                    guard idx >= 0 && idx < children.count else { return }
+                    let sz = self.measure(
+                        children[idx],
+                        proposed: ProposedViewSize(width: subProp.width, height: subProp.height)
+                    )
+                    let x = pos.x - sz.width * anchor.x
+                    let y = pos.y - sz.height * anchor.y
+                    self.layout(children[idx], in: PikiRect(x: x, y: y, width: sz.width, height: sz.height))
+                }
+            )
 
         case .viewThatFits(let axes):
             let candidates = node.children

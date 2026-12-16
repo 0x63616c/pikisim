@@ -1429,7 +1429,7 @@ public final class ViewHost: @unchecked Sendable {
                         isInteractive: true
                     ))
                 }
-            case .padding, .frame, .containerRelativeFrame, .geometryReader:
+            case .padding, .frame, .containerRelativeFrame, .aspectRatio, .customLayout, .geometryReader:
                 role = .group
             case .viewThatFits:
                 role = .group
@@ -1616,7 +1616,7 @@ public final class ViewHost: @unchecked Sendable {
         case .empty, .spacer:
             break
 
-        case .group, .vstack, .hstack, .zstack, .lazyVGrid, .padding, .frame, .containerRelativeFrame, .geometryReader:
+        case .group, .vstack, .hstack, .zstack, .lazyVGrid, .padding, .frame, .containerRelativeFrame, .aspectRatio, .customLayout, .geometryReader:
             for child in node.children {
                 emitCommands(for: child, into: &commands)
             }

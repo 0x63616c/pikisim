@@ -744,8 +744,22 @@ public struct Toggle<Label: View>: View, _PikiRenderable {
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let binding = self.isOn
+        if let customStyle = context.inheritedCustomToggleStyle {
+            let capturedLabel = label
+            let styledBody = customStyle(
+                { ctx, lblPath in pikiRenderView(capturedLabel, context: ctx, path: lblPath) },
+                { binding.wrappedValue },
+                { binding.wrappedValue = $0 },
+                context,
+                path
+            )
+            styledBody.isDisabled = styledBody.isDisabled || context.inheritedDisabled
+            return styledBody
+        }
+        let hideLabel = context.inheritedLabelsHidden
+        let effectiveLabelText: String? = hideLabel ? nil : labelText
         let children: [RenderNode]
-        if labelText == nil {
+        if !hideLabel && labelText == nil {
             children = [pikiRenderView(label, context: context, path: "\(path)/label")]
         } else {
             children = []
@@ -753,7 +767,7 @@ public struct Toggle<Label: View>: View, _PikiRenderable {
         let node = RenderNode(
             path: path,
             kind: .toggle(
-                labelText: labelText,
+                labelText: effectiveLabelText,
                 isOn: binding.wrappedValue,
                 font: context.inheritedFont,
                 textColor: context.effectiveForegroundColor(),

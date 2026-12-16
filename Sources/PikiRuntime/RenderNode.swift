@@ -147,6 +147,16 @@ public struct PikiGridColumn: Sendable, Hashable {
     }
 }
 
+public struct PikiCustomLayoutProposal: Sendable {
+    public var width: Double?
+    public var height: Double?
+
+    public init(width: Double?, height: Double?) {
+        self.width = width
+        self.height = height
+    }
+}
+
 // MARK: - RenderNodeKind
 
 public enum RenderNodeKind {
@@ -192,6 +202,19 @@ public enum RenderNodeKind {
         span: Int,
         spacing: Double,
         lengthTransform: ((Double, PikiAxisSet) -> Double)?
+    )
+    case aspectRatio(ratio: Double?, contentMode: String)
+    case customLayout(
+        measure: (
+            _ proposal: PikiCustomLayoutProposal,
+            _ measureChild: @escaping (Int, PikiCustomLayoutProposal) -> PikiSize
+        ) -> PikiSize,
+        place: (
+            _ bounds: PikiRect,
+            _ proposal: PikiCustomLayoutProposal,
+            _ measureChild: @escaping (Int, PikiCustomLayoutProposal) -> PikiSize,
+            _ placeChild: @escaping (Int, PikiPoint, PikiPoint, PikiCustomLayoutProposal) -> Void
+        ) -> Void
     )
     case viewThatFits(axes: PikiAxisSet)
     case background(alignment: PikiAlignment, backgroundNode: RenderNode)
