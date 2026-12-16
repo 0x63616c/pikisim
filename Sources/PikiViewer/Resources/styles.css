@@ -648,7 +648,7 @@ a {
   transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-std);
 }
 
-.device-unit.selected-unit .bezel-wrap {
+.stage.multi .device-unit.selected-unit .bezel-wrap {
   box-shadow: var(--shadow-phone-selected);
 }
 

@@ -424,4 +424,36 @@ final class PikiLayoutTests: XCTestCase {
         let second = host.describe()
         XCTAssertEqual(findById("status", in: second)?.label, "FLAG_ON")
     }
+
+    func testSafeAreaInsetLetsBackgroundIgnoreSafeAreaBleedToScreenEdge() {
+        let host = pikiMakeViewHost(
+            device: .iPhone17Pro,
+            includeDeviceChrome: true
+        ) {
+            VStack {
+                Text("Screen Content")
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                Color.red
+                    .ignoresSafeArea()
+                    .accessibilityIdentifier("full_bg")
+            }
+            .safeAreaInset(edge: .bottom) {
+                Color.black
+                    .frame(height: 64)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("floating_bar")
+            }
+        }
+
+        let tree = host.describe()
+        let bgFrame = findById("full_bg", in: tree)?.frame
+        let barFrame = findById("floating_bar", in: tree)?.frame
+        XCTAssertNotNil(bgFrame)
+        XCTAssertNotNil(barFrame)
+        assertRect(bgFrame, expected: PikiRect(x: 0, y: 0, width: 402, height: 874), accuracy: 1.5)
+        XCTAssertEqual(barFrame?.maxY ?? 0, 840, accuracy: 1.5)
+    }
 }

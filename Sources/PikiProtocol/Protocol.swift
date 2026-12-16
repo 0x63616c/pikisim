@@ -28,7 +28,7 @@ public struct PikiColor: Codable, Sendable, Equatable, Hashable {
     public static let gray = PikiColor(r: 0.557, g: 0.557, b: 0.576, a: 1)
     public static let secondary = PikiColor(r: 0.42, g: 0.42, b: 0.45, a: 1)
     public static let systemBackgroundLight = PikiColor(r: 1.0, g: 1.0, b: 1.0, a: 1)
-    public static let systemBackgroundDark = PikiColor(r: 0.07, g: 0.07, b: 0.08, a: 1)
+    public static let systemBackgroundDark = PikiColor(r: 0, g: 0, b: 0, a: 1)
     public static let secondaryBackgroundLight = PikiColor(r: 0.949, g: 0.949, b: 0.969, a: 1)
     public static let secondaryBackgroundDark = PikiColor(r: 0.11, g: 0.11, b: 0.12, a: 1)
 }

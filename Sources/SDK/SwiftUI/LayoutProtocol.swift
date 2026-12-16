@@ -657,11 +657,30 @@ public extension View {
         @ViewBuilder content: () -> V
     ) -> some View {
         let insetView = content()
+        let pikiEdge: PikiSafeAreaInsetEdge = edge == .top ? .top : .bottom
+        let pikiAlign: PikiAlignment = {
+            switch (edge, alignment.piki) {
+            case (.top, .leading): return .topLeading
+            case (.top, .trailing): return .topTrailing
+            case (.top, .center): return .top
+            case (.bottom, .leading): return .bottomLeading
+            case (.bottom, .trailing): return .bottomTrailing
+            case (.bottom, .center): return .bottom
+            }
+        }()
         return _PikiModifierView(content: self) { context, path, renderChild in
             let primary = renderChild()
             let insetNode = pikiRenderView(insetView, context: context, path: "\(path)/safeInset")
-            let children = edge == .top ? [insetNode, primary] : [primary, insetNode]
-            return RenderNode(path: path, kind: .vstack(alignment: alignment.piki, spacing: spacing.map(Double.init)), children: children)
+            return RenderNode(
+                path: path,
+                kind: .safeAreaInset(
+                    edge: pikiEdge,
+                    alignment: pikiAlign,
+                    spacing: spacing.map(Double.init),
+                    insetNode: insetNode
+                ),
+                children: [primary]
+            )
         }
     }
 
@@ -672,11 +691,30 @@ public extension View {
         @ViewBuilder content: () -> V
     ) -> some View {
         let insetView = content()
+        let pikiEdge: PikiSafeAreaInsetEdge = edge == .leading ? .leading : .trailing
+        let pikiAlign: PikiAlignment = {
+            switch (edge, alignment.piki) {
+            case (.leading, .top): return .topLeading
+            case (.leading, .bottom): return .bottomLeading
+            case (.leading, .center): return .leading
+            case (.trailing, .top): return .topTrailing
+            case (.trailing, .bottom): return .bottomTrailing
+            case (.trailing, .center): return .trailing
+            }
+        }()
         return _PikiModifierView(content: self) { context, path, renderChild in
             let primary = renderChild()
             let insetNode = pikiRenderView(insetView, context: context, path: "\(path)/safeInset")
-            let children = edge == .leading ? [insetNode, primary] : [primary, insetNode]
-            return RenderNode(path: path, kind: .hstack(alignment: alignment.piki, spacing: spacing.map(Double.init)), children: children)
+            return RenderNode(
+                path: path,
+                kind: .safeAreaInset(
+                    edge: pikiEdge,
+                    alignment: pikiAlign,
+                    spacing: spacing.map(Double.init),
+                    insetNode: insetNode
+                ),
+                children: [primary]
+            )
         }
     }
 

@@ -157,6 +157,13 @@ public struct PikiCustomLayoutProposal: Sendable {
     }
 }
 
+public enum PikiSafeAreaInsetEdge: String, Sendable, Equatable {
+    case top
+    case bottom
+    case leading
+    case trailing
+}
+
 // MARK: - RenderNodeKind
 
 public enum RenderNodeKind {
@@ -220,6 +227,7 @@ public enum RenderNodeKind {
     case viewThatFits(axes: PikiAxisSet)
     case background(alignment: PikiAlignment, backgroundNode: RenderNode)
     case overlay(alignment: PikiAlignment, overlayNode: RenderNode)
+    case safeAreaInset(edge: PikiSafeAreaInsetEdge, alignment: PikiAlignment, spacing: Double?, insetNode: RenderNode)
     case geometryReader(builder: (PikiSize) -> RenderNode)
     case text(
         content: String,
@@ -449,7 +457,7 @@ public final class RenderNode: @unchecked Sendable {
     public func wantsIgnoreSafeArea() -> Bool {
         if ignoresSafeArea { return true }
         switch kind {
-        case .group, .padding, .frame, .overlay:
+        case .group, .padding, .frame, .overlay, .safeAreaInset:
             return children.contains { $0.wantsIgnoreSafeArea() }
         default:
             return false

@@ -228,6 +228,7 @@ public final class ViewHost: @unchecked Sendable {
             }
             if case .background(_, let bg) = node.kind { visitGeometry(bg) }
             if case .overlay(_, let ov) = node.kind { visitGeometry(ov) }
+            if case .safeAreaInset(_, _, _, let inset) = node.kind { visitGeometry(inset) }
             if case .tabView(let tabs, let sel, _) = node.kind, !tabs.isEmpty {
                 let idx = min(max(0, sel), tabs.count - 1)
                 visitGeometry(tabs[idx].content)
@@ -1019,6 +1020,8 @@ public final class ViewHost: @unchecked Sendable {
             if let f = findByIdentifier(id, in: bg) { return f }
         case .overlay(_, let ov):
             if let f = findByIdentifier(id, in: ov) { return f }
+        case .safeAreaInset(_, _, _, let inset):
+            if let f = findByIdentifier(id, in: inset) { return f }
         case .navigationStack(_, _, _, _, let leading, let trailing):
             for item in leading + trailing {
                 if let f = findByIdentifier(id, in: item) { return f }
@@ -1262,6 +1265,10 @@ public final class ViewHost: @unchecked Sendable {
             if let hit = hitTestAndActivate(ov, at: point, clip: nextClip) {
                 return hit
             }
+        case .safeAreaInset(_, _, _, let inset):
+            if let hit = hitTestAndActivate(inset, at: point, clip: nextClip) {
+                return hit
+            }
         case .navigationStack(_, _, let canPop, let onPop, let leading, let trailing):
             if canPop, let backFrame = node.navBackButtonFrame, backFrame.contains(point) {
                 onPop?()
@@ -1454,6 +1461,15 @@ public final class ViewHost: @unchecked Sendable {
                     childSemantics.append(ovSem)
                 }
                 skipDefaultChildren = true
+            case .safeAreaInset(_, _, _, let inset):
+                role = .group
+                for c in node.children {
+                    if let cs = convert(c) { childSemantics.append(cs) }
+                }
+                if let insetSem = convert(inset) {
+                    childSemantics.append(insetSem)
+                }
+                skipDefaultChildren = true
             case .text(let content, _, _, _, _):
                 role = .text
                 label = label ?? content
@@ -1638,6 +1654,12 @@ public final class ViewHost: @unchecked Sendable {
                 emitCommands(for: child, into: &commands)
             }
             emitCommands(for: ov, into: &commands)
+
+        case .safeAreaInset(_, _, _, let inset):
+            for child in node.children {
+                emitCommands(for: child, into: &commands)
+            }
+            emitCommands(for: inset, into: &commands)
 
         case .scrollView:
             commands.append(.pushClip(rect: node.frame, cornerRadius: 0))

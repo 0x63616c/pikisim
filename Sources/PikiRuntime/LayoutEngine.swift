@@ -300,6 +300,46 @@ public final class LayoutEngine: @unchecked Sendable {
         case .overlay:
             return measureSingleOrVStack(node.children, proposed: proposed)
 
+        case .safeAreaInset(let edge, _, let spacing, let insetNode):
+            switch edge {
+            case .top, .bottom:
+                let insetSize = measure(
+                    insetNode,
+                    proposed: ProposedViewSize(width: proposed.width, height: nil),
+                    axisHint: .vertical
+                )
+                let hasInset = insetSize.height > 0.01
+                let gap = hasInset ? (spacing ?? 0) : 0
+                let usedH = hasInset ? (insetSize.height + gap) : 0
+                let primaryProposed = ProposedViewSize(
+                    width: proposed.width,
+                    height: proposed.height.map { $0.isFinite ? max(0, $0 - usedH) : $0 }
+                )
+                let primarySize = measureSingleOrVStack(node.children, proposed: primaryProposed)
+                return PikiSize(
+                    width: max(primarySize.width, insetSize.width),
+                    height: primarySize.height + usedH
+                )
+            case .leading, .trailing:
+                let insetSize = measure(
+                    insetNode,
+                    proposed: ProposedViewSize(width: nil, height: proposed.height),
+                    axisHint: .horizontal
+                )
+                let hasInset = insetSize.width > 0.01
+                let gap = hasInset ? (spacing ?? 0) : 0
+                let usedW = hasInset ? (insetSize.width + gap) : 0
+                let primaryProposed = ProposedViewSize(
+                    width: proposed.width.map { $0.isFinite ? max(0, $0 - usedW) : $0 },
+                    height: proposed.height
+                )
+                let primarySize = measureSingleOrVStack(node.children, proposed: primaryProposed)
+                return PikiSize(
+                    width: primarySize.width + usedW,
+                    height: max(primarySize.height, insetSize.height)
+                )
+            }
+
         case .geometryReader:
             let w = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 10
             let h = proposed.height.flatMap { $0.isFinite ? $0 : nil } ?? 10
@@ -815,6 +855,133 @@ public final class LayoutEngine: @unchecked Sendable {
             let ovSize = measure(overlayNode, proposed: ProposedViewSize(width: rect.width, height: rect.height))
             let ovRect = alignedRect(size: ovSize, in: rect, alignment: alignment)
             layout(overlayNode, in: ovRect)
+
+        case .safeAreaInset(let edge, let alignment, let spacing, let insetNode):
+            let prevSafe = safeAreaBounds
+            let eps = 1.5
+            switch edge {
+            case .top, .bottom:
+                let insetSize = measure(
+                    insetNode,
+                    proposed: ProposedViewSize(width: rect.width, height: nil),
+                    axisHint: .vertical
+                )
+                let hasInset = insetSize.height > 0.01
+                if !hasInset {
+                    layout(insetNode, in: PikiRect(x: rect.minX, y: rect.minY, width: 0, height: 0))
+                    layoutSingleOrVStack(node.children, in: rect)
+                } else {
+                    let gap = spacing ?? 0
+                    let usedH = min(rect.height, insetSize.height + gap)
+                    let insetSlot: PikiRect
+                    let primaryRect: PikiRect
+                    var nextSafe = prevSafe
+                    if edge == .top {
+                        insetSlot = PikiRect(x: rect.minX, y: rect.minY, width: rect.width, height: insetSize.height)
+                        primaryRect = PikiRect(
+                            x: rect.minX,
+                            y: rect.minY + usedH,
+                            width: rect.width,
+                            height: max(0, rect.height - usedH)
+                        )
+                        if let s = prevSafe,
+                           abs(rect.minY - s.minY) <= eps || abs(rect.minY - (s.minY + Self.navBarHeight)) <= eps {
+                            nextSafe = PikiRect(
+                                x: s.minX,
+                                y: primaryRect.minY,
+                                width: s.width,
+                                height: max(0, s.maxY - primaryRect.minY)
+                            )
+                        }
+                    } else {
+                        insetSlot = PikiRect(
+                            x: rect.minX,
+                            y: rect.maxY - insetSize.height,
+                            width: rect.width,
+                            height: insetSize.height
+                        )
+                        primaryRect = PikiRect(
+                            x: rect.minX,
+                            y: rect.minY,
+                            width: rect.width,
+                            height: max(0, rect.height - usedH)
+                        )
+                        if let s = prevSafe, abs(rect.maxY - s.maxY) <= eps {
+                            nextSafe = PikiRect(
+                                x: s.minX,
+                                y: s.minY,
+                                width: s.width,
+                                height: max(0, primaryRect.maxY - s.minY)
+                            )
+                        }
+                    }
+                    safeAreaBounds = nextSafe
+                    layoutSingleOrVStack(node.children, in: primaryRect)
+                    safeAreaBounds = prevSafe
+                    let insetRect = alignedRect(size: insetSize, in: insetSlot, alignment: alignment)
+                    layout(insetNode, in: insetRect)
+                }
+            case .leading, .trailing:
+                let insetSize = measure(
+                    insetNode,
+                    proposed: ProposedViewSize(width: nil, height: rect.height),
+                    axisHint: .horizontal
+                )
+                let hasInset = insetSize.width > 0.01
+                if !hasInset {
+                    layout(insetNode, in: PikiRect(x: rect.minX, y: rect.minY, width: 0, height: 0))
+                    layoutSingleOrVStack(node.children, in: rect)
+                } else {
+                    let gap = spacing ?? 0
+                    let usedW = min(rect.width, insetSize.width + gap)
+                    let insetSlot: PikiRect
+                    let primaryRect: PikiRect
+                    var nextSafe = prevSafe
+                    if edge == .leading {
+                        insetSlot = PikiRect(x: rect.minX, y: rect.minY, width: insetSize.width, height: rect.height)
+                        primaryRect = PikiRect(
+                            x: rect.minX + usedW,
+                            y: rect.minY,
+                            width: max(0, rect.width - usedW),
+                            height: rect.height
+                        )
+                        if let s = prevSafe, abs(rect.minX - s.minX) <= eps {
+                            nextSafe = PikiRect(
+                                x: primaryRect.minX,
+                                y: s.minY,
+                                width: max(0, s.maxX - primaryRect.minX),
+                                height: s.height
+                            )
+                        }
+                    } else {
+                        insetSlot = PikiRect(
+                            x: rect.maxX - insetSize.width,
+                            y: rect.minY,
+                            width: insetSize.width,
+                            height: rect.height
+                        )
+                        primaryRect = PikiRect(
+                            x: rect.minX,
+                            y: rect.minY,
+                            width: max(0, rect.width - usedW),
+                            height: rect.height
+                        )
+                        if let s = prevSafe, abs(rect.maxX - s.maxX) <= eps {
+                            nextSafe = PikiRect(
+                                x: s.minX,
+                                y: s.minY,
+                                width: max(0, primaryRect.maxX - s.minX),
+                                height: s.height
+                            )
+                        }
+                    }
+                    safeAreaBounds = nextSafe
+                    layoutSingleOrVStack(node.children, in: primaryRect)
+                    safeAreaBounds = prevSafe
+                    let insetRect = alignedRect(size: insetSize, in: insetSlot, alignment: alignment)
+                    layout(insetNode, in: insetRect)
+                }
+            }
 
         case .geometryReader(let builder):
             let built = builder(PikiSize(width: rect.width, height: rect.height))

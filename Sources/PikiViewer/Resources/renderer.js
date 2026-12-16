@@ -123,7 +123,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // System background clear
-    ctx.fillStyle = dl.colorScheme === 'dark' ? '#121214' : '#ffffff';
+    ctx.fillStyle = dl.colorScheme === 'dark' ? '#000000' : '#ffffff';
     ctx.fillRect(0, 0, ptW, ptH);
 
     const opacityStack = [1];
