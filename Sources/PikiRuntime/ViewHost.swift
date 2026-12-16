@@ -243,14 +243,6 @@ public final class ViewHost: @unchecked Sendable {
                 visitGeometry(child)
             }
         }
-        let prevDirty = isDirty
-        isDirty = false
-        RenderContext.$current.withValue(context) {
-            visitGeometry(builtRoot)
-        }
-        let geometryChanged = isDirty
-        isDirty = prevDirty || geometryChanged
-
         // Build & layout active presentations (sheets / fullScreenCovers / alerts)
         var presentationNodes: [RenderNode] = []
         for spec in context.presentations {
@@ -279,6 +271,17 @@ public final class ViewHost: @unchecked Sendable {
             }
             presentationNodes.append(pNode)
         }
+
+        let prevDirty = isDirty
+        isDirty = false
+        RenderContext.$current.withValue(context) {
+            visitGeometry(builtRoot)
+            for pNode in presentationNodes {
+                visitGeometry(pNode)
+            }
+        }
+        let geometryChanged = isDirty
+        isDirty = prevDirty || geometryChanged
 
         self.currentContentRoot = builtRoot
         self.currentPresentations = presentationNodes
@@ -1815,7 +1818,8 @@ public final class ViewHost: @unchecked Sendable {
                     cornerRadius: 0
                 ))
             }
-            let sheetBg: PikiColor = colorScheme == .dark ? .secondaryBackgroundDark : .systemBackgroundLight
+            let sheetBg: PikiColor = node.resolvedPresentationBackground()
+                ?? (colorScheme == .dark ? .secondaryBackgroundDark : .systemBackgroundLight)
             let sheetRadius = isFullScreen ? 0.0 : 20.0
             if !isFullScreen {
                 commands.append(.shadow(
@@ -1828,17 +1832,19 @@ public final class ViewHost: @unchecked Sendable {
                 ))
             }
             commands.append(.fillRect(rect: card, color: sheetBg, cornerRadius: sheetRadius))
-            if !isFullScreen {
-                // iOS grabber pill
-                commands.append(.fillRect(
-                    rect: PikiRect(x: card.midX - 18, y: card.minY + 8, width: 36, height: 5),
-                    color: PikiColor(r: 0.55, g: 0.55, b: 0.58, a: 0.45),
-                    cornerRadius: 2.5
-                ))
-            }
             commands.append(.pushClip(rect: card, cornerRadius: sheetRadius))
             for child in node.children {
                 emitCommands(for: child, into: &commands)
+            }
+            let dragInd = node.resolvedPresentationDragIndicator()
+            let showGrabber = !isFullScreen && (dragInd == .visible || (dragInd == nil && (node.resolvedPresentationDetents()?.count ?? 0) > 1))
+            if showGrabber {
+                // iOS grabber pill
+                commands.append(.fillRect(
+                    rect: PikiRect(x: card.midX - 18, y: card.minY + 6, width: 36, height: 5),
+                    color: PikiColor(r: 0.55, g: 0.55, b: 0.58, a: 0.48),
+                    cornerRadius: 2.5
+                ))
             }
             commands.append(.popClip)
 

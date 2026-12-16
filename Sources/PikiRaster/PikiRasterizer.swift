@@ -1712,6 +1712,19 @@ private struct RasterCanvas {
               <rect x="4" y="4" width="16" height="16" rx="3"/>
             </svg>
             """
+        case "progress.spinner":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round">
+              <line x1="12" y1="3.2" x2="12" y2="7.2" opacity="0.95"/>
+              <line x1="18.2" y1="5.8" x2="15.4" y2="8.6" opacity="0.82"/>
+              <line x1="20.8" y1="12" x2="16.8" y2="12" opacity="0.68"/>
+              <line x1="18.2" y1="18.2" x2="15.4" y2="15.4" opacity="0.56"/>
+              <line x1="12" y1="20.8" x2="12" y2="16.8" opacity="0.45"/>
+              <line x1="5.8" y1="18.2" x2="8.6" y2="15.4" opacity="0.35"/>
+              <line x1="3.2" y1="12" x2="7.2" y2="12" opacity="0.28"/>
+              <line x1="5.8" y1="5.8" x2="8.6" y2="8.6" opacity="0.22"/>
+            </svg>
+            """
         case "wifi":
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 20" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round">

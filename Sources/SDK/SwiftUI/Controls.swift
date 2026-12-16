@@ -808,6 +808,20 @@ public struct ProgressView<Label: View>: View, _PikiRenderable {
     public var body: Never { fatalError() }
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
+        if title == nil && value == nil {
+            let tint = context.inheritedTintColor ?? PikiColor(r: 0.62, g: 0.62, b: 0.65, a: 1.0)
+            return RenderNode(
+                path: path,
+                kind: .image(
+                    name: "sf:progress.spinner",
+                    systemName: "progress.spinner",
+                    base64PNG: nil,
+                    resizable: false,
+                    contentMode: "aspectFit",
+                    tintColor: tint
+                )
+            )
+        }
         let text = title ?? (value.map { "\(Int($0 * 100))%" } ?? "Loading...")
         return RenderNode(
             path: path,

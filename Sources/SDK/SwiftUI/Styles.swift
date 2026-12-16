@@ -536,10 +536,48 @@ public extension View {
         environment(\.controlSize, controlSize)
     }
 
-    func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { self }
-    func presentationDetents(_ detents: Set<PresentationDetent>, selection: Binding<PresentationDetent>) -> some View { self }
-    func presentationDragIndicator(_ visibility: Visibility) -> some View { self }
-    func presentationBackground<S: ShapeStyle>(_ style: S) -> some View { self }
+    func presentationDetents(_ detents: Set<PresentationDetent>) -> some View {
+        let mapped: [PikiPresentationDetent] = detents.map { d in
+            switch d.kind {
+            case .medium: return .medium
+            case .large: return .large
+            case .height(let h): return .height(Double(h))
+            case .fraction(let f): return .fraction(Double(f))
+            case .custom: return .large
+            }
+        }
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            child.presentationDetents = mapped
+            return child
+        }
+    }
+
+    func presentationDetents(_ detents: Set<PresentationDetent>, selection: Binding<PresentationDetent>) -> some View {
+        presentationDetents([selection.wrappedValue])
+    }
+
+    func presentationDragIndicator(_ visibility: Visibility) -> some View {
+        let mapped: PikiPresentationDragIndicator
+        switch visibility {
+        case .visible: mapped = .visible
+        case .hidden: mapped = .hidden
+        case .automatic: mapped = .automatic
+        }
+        return _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            child.presentationDragIndicator = mapped
+            return child
+        }
+    }
+
+    func presentationBackground<S: ShapeStyle>(_ style: S) -> some View {
+        _PikiModifierView(content: self) { context, _, renderChild in
+            let child = renderChild()
+            child.presentationBackground = style._pikiResolveColor(context: context)
+            return child
+        }
+    }
     func presentationBackground<V: View>(alignment: Alignment = .center, @ViewBuilder content: () -> V) -> some View { self }
     func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View { self }
     func presentationCornerRadius(_ cornerRadius: CGFloat?) -> some View { self }

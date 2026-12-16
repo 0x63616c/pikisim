@@ -544,4 +544,46 @@ final class PikiLayoutTests: XCTestCase {
         let tree = host.describe()
         assertRect(findById("shifted", in: tree)?.frame, expected: PikiRect(x: 30, y: 50, width: 60, height: 40), accuracy: 0.5)
     }
+
+    func testPresentationDetentsAndBackgroundSizeFittedBottomSheet() {
+        struct FittedSheetDemo: View {
+            @State private var presented = true
+            @State private var measuredHeight: CGFloat = 0
+
+            var body: some View {
+                Text("Main")
+                    .sheet(isPresented: $presented) {
+                        VStack(spacing: 12) {
+                            Text("Action One").frame(height: 48)
+                            Text("Action Two").frame(height: 48)
+                        }
+                        .padding(16)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeight = $0 }
+                        .presentationDetents([measuredHeight > 0 ? .height(measuredHeight) : .medium])
+                        .presentationDragIndicator(.visible)
+                        .presentationBackground(Color.red)
+                    }
+            }
+        }
+
+        let host = pikiMakeViewHost(
+            device: .iPhone17Pro,
+            includeDeviceChrome: true
+        ) {
+            FittedSheetDemo()
+        }
+
+        let dl = host.displayList()
+        // Sheet card should be filled with red (.presentationBackground) and fitted to ~140 + 34 + 14 ≈ 188pt height
+        let redFill = dl.commands.compactMap { cmd -> PikiRect? in
+            if case .fillRect(let rect, let color, _) = cmd, color.r > 0.8 && color.g < 0.3 {
+                return rect
+            }
+            return nil
+        }.first
+        XCTAssertNotNil(redFill)
+        XCTAssertEqual(redFill?.maxY ?? 0, 874, accuracy: 1.5)
+        XCTAssertLessThan(redFill?.height ?? 999, 240)
+        XCTAssertGreaterThan(redFill?.height ?? 0, 150)
+    }
 }

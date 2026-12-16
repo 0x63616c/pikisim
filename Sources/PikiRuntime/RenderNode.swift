@@ -164,6 +164,19 @@ public enum PikiSafeAreaInsetEdge: String, Sendable, Equatable {
     case trailing
 }
 
+public enum PikiPresentationDetent: Sendable, Equatable {
+    case medium
+    case large
+    case height(Double)
+    case fraction(Double)
+}
+
+public enum PikiPresentationDragIndicator: String, Sendable, Equatable {
+    case automatic
+    case visible
+    case hidden
+}
+
 // MARK: - RenderNodeKind
 
 public enum RenderNodeKind {
@@ -295,6 +308,9 @@ public final class RenderNode: @unchecked Sendable {
     public var ignoresSafeArea: Bool = false
     public var offset: PikiPoint = .zero
     public var position: PikiPoint? = nil
+    public var presentationDetents: [PikiPresentationDetent]? = nil
+    public var presentationBackground: PikiColor? = nil
+    public var presentationDragIndicator: PikiPresentationDragIndicator? = nil
 
     // Semantic / accessibility metadata
     public var accessibilityIdentifier: String?
@@ -377,6 +393,9 @@ public final class RenderNode: @unchecked Sendable {
             && scrollContentMargins == .zero
             && offset == .zero
             && position == nil
+            && presentationDetents == nil
+            && presentationBackground == nil
+            && presentationDragIndicator == nil
             && accessibilityIdentifier == nil
             && accessibilityLabel == nil
     }
@@ -466,5 +485,34 @@ public final class RenderNode: @unchecked Sendable {
         default:
             return false
         }
+    }
+
+    public func resolvedPresentationDetents() -> [PikiPresentationDetent]? {
+        if let d = presentationDetents, !d.isEmpty { return d }
+        for child in children {
+            if let d = child.resolvedPresentationDetents() { return d }
+        }
+        return nil
+    }
+
+    public func resolvedPresentationBackground() -> PikiColor? {
+        if let bg = presentationBackground { return bg }
+        for child in children {
+            if let bg = child.resolvedPresentationBackground() { return bg }
+        }
+        return nil
+    }
+
+    public func resolvedPresentationDragIndicator() -> PikiPresentationDragIndicator? {
+        if let ind = presentationDragIndicator { return ind }
+        for child in children {
+            if let ind = child.resolvedPresentationDragIndicator() { return ind }
+        }
+        return nil
+    }
+
+    public func containsNavigationStack() -> Bool {
+        if case .navigationStack = kind { return true }
+        return children.contains { $0.containsNavigationStack() }
     }
 }

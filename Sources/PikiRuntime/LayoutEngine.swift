@@ -739,25 +739,61 @@ public final class LayoutEngine: @unchecked Sendable {
             }
 
         case .sheet(let isFullScreen, _):
+            let prevFull = fullScreenBounds
+            let prevSafe = safeAreaBounds
+            let bottomSafe = max(0, (prevFull?.maxY ?? rect.maxY) - (prevSafe?.maxY ?? rect.maxY))
+            let topInset = (prevSafe?.minY ?? 62.0) + 10.0
+            let maxSheetH = max(0, rect.height - topInset)
+            let detents = node.resolvedPresentationDetents()
+            let dragInd = node.resolvedPresentationDragIndicator()
+            let showGrabber = !isFullScreen && (dragInd == .visible || (dragInd == nil && (detents?.count ?? 0) > 1))
+            let grabberTop = showGrabber ? 14.0 : 0.0
+
             let cardRect: PikiRect
             if isFullScreen {
                 cardRect = rect
             } else {
-                let topInset = (safeAreaBounds?.minY ?? 62.0) + 10.0
+                var targetH = maxSheetH
+                if let detents, !detents.isEmpty {
+                    let chosen: PikiPresentationDetent =
+                        detents.first(where: { if case .height = $0 { return true }; return false })
+                        ?? detents.first(where: { if case .fraction = $0 { return true }; return false })
+                        ?? detents.first(where: { if case .medium = $0 { return true }; return false })
+                        ?? detents[0]
+                    switch chosen {
+                    case .height(let h):
+                        targetH = min(maxSheetH, max(80.0, h + bottomSafe + grabberTop))
+                    case .fraction(let f):
+                        targetH = min(maxSheetH, max(80.0, rect.height * f))
+                    case .medium:
+                        targetH = min(maxSheetH, rect.height * 0.5)
+                    case .large:
+                        targetH = maxSheetH
+                    }
+                }
                 cardRect = PikiRect(
                     x: rect.minX,
-                    y: rect.minY + topInset,
+                    y: rect.maxY - targetH,
                     width: rect.width,
-                    height: max(0, rect.height - topInset)
+                    height: targetH
                 )
             }
             node.sheetCardFrame = cardRect
-            let innerRect = cardRect
+            let contentSafeRect = PikiRect(
+                x: cardRect.minX,
+                y: cardRect.minY + grabberTop,
+                width: cardRect.width,
+                height: max(0, cardRect.height - grabberTop - (isFullScreen ? 0 : bottomSafe))
+            )
+            fullScreenBounds = cardRect
+            safeAreaBounds = contentSafeRect
             if let child = node.children.first {
-                let sz = measure(child, proposed: ProposedViewSize(width: innerRect.width, height: innerRect.height))
-                let placed = alignedRect(size: sz, in: innerRect, alignment: .top)
+                let sz = measure(child, proposed: ProposedViewSize(width: contentSafeRect.width, height: contentSafeRect.height))
+                let placed = alignedRect(size: sz, in: contentSafeRect, alignment: .top)
                 layout(child, in: placed)
             }
+            fullScreenBounds = prevFull
+            safeAreaBounds = prevSafe
 
         case .alert(let title, let message, let buttons, _):
             let cardW = min(270.0, max(200.0, rect.width - 48.0))
