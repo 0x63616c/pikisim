@@ -1363,7 +1363,7 @@ public final class ViewHost: @unchecked Sendable {
                 return nil
             case .group:
                 role = .group
-            case .vstack, .hstack, .zstack:
+            case .vstack, .hstack, .zstack, .lazyVGrid:
                 role = .stack
             case .scrollView:
                 role = .scrollView
@@ -1616,7 +1616,7 @@ public final class ViewHost: @unchecked Sendable {
         case .empty, .spacer:
             break
 
-        case .group, .vstack, .hstack, .zstack, .padding, .frame, .containerRelativeFrame, .geometryReader:
+        case .group, .vstack, .hstack, .zstack, .lazyVGrid, .padding, .frame, .containerRelativeFrame, .geometryReader:
             for child in node.children {
                 emitCommands(for: child, into: &commands)
             }
@@ -1926,12 +1926,23 @@ public final class ViewHost: @unchecked Sendable {
                 ? (colorScheme == .dark ? PikiColor(r: 0.48, g: 0.48, b: 0.50, a: 1) : PikiColor.gray)
                 : textColor
             let insetX: Double = node.isPlainTextField ? 0 : 10
-            let textInsetRect = PikiRect(
-                x: node.frame.minX + insetX,
-                y: node.frame.minY + (node.frame.height - font.size * 1.25) / 2,
-                width: max(0, node.frame.width - insetX * 2),
-                height: font.size * 1.25
-            )
+            let textInsetRect: PikiRect
+            if node.isMultilineTextField {
+                let insetY: Double = node.isPlainTextField ? 2 : 8
+                textInsetRect = PikiRect(
+                    x: node.frame.minX + insetX,
+                    y: node.frame.minY + insetY,
+                    width: max(0, node.frame.width - insetX * 2),
+                    height: max(font.size * 1.25, node.frame.height - insetY * 2)
+                )
+            } else {
+                textInsetRect = PikiRect(
+                    x: node.frame.minX + insetX,
+                    y: node.frame.minY + (node.frame.height - font.size * 1.25) / 2,
+                    width: max(0, node.frame.width - insetX * 2),
+                    height: font.size * 1.25
+                )
+            }
             commands.append(.text(
                 rect: textInsetRect,
                 text: displayText,
@@ -1941,7 +1952,7 @@ public final class ViewHost: @unchecked Sendable {
                 italic: font.italic,
                 color: displayColor,
                 alignment: .leading,
-                lineLimit: 1
+                lineLimit: node.isMultilineTextField ? nil : 1
             ))
             if isFocused {
                 let measuredW = text.isEmpty

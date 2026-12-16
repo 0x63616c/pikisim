@@ -498,7 +498,24 @@ public typealias PresentationDragIndicator = Visibility
 
 public extension View {
     func buttonStyle<S: PrimitiveButtonStyle>(_ style: S) -> some View { self }
-    func labelStyle<S: LabelStyle>(_ style: S) -> some View { self }
+    func labelStyle<S: LabelStyle>(_ style: S) -> some View {
+        let mode: PikiLabelStyleMode
+        if style is IconOnlyLabelStyle {
+            mode = .iconOnly
+        } else if style is TitleOnlyLabelStyle {
+            mode = .titleOnly
+        } else if style is TitleAndIconLabelStyle {
+            mode = .titleAndIcon
+        } else {
+            mode = .automatic
+        }
+        return _PikiModifierView(content: self) { context, _, renderChild in
+            let prev = context.inheritedLabelStyle
+            context.inheritedLabelStyle = mode
+            defer { context.inheritedLabelStyle = prev }
+            return renderChild()
+        }
+    }
     func labelsHidden() -> some View { self }
     func progressViewStyle<S: ProgressViewStyle>(_ style: S) -> some View { self }
     func pickerStyle<S: PickerStyle>(_ style: S) -> some View { self }

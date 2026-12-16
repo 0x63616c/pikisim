@@ -84,6 +84,28 @@ public final class LayoutEngine: @unchecked Sendable {
             }
             return PikiSize(width: maxW, height: maxH)
 
+        case .lazyVGrid(let columns, _, let rowSpacing):
+            let flat = node.flattenedChildren()
+            let availW = proposed.width.flatMap { $0.isFinite ? $0 : nil } ?? 390
+            let tracks = resolveGridColumnTracks(columns: columns, availableWidth: availW)
+            let colCount = max(1, tracks.count)
+            let totalW = tracks.last.map { $0.x + $0.width } ?? availW
+            var totalH = 0.0
+            var idx = 0
+            var rowIndex = 0
+            while idx < flat.count {
+                var rowH = 0.0
+                for c in 0..<colCount where idx + c < flat.count {
+                    let s = measure(flat[idx + c], proposed: ProposedViewSize(width: tracks[c].width, height: nil))
+                    rowH = max(rowH, s.height)
+                }
+                if rowIndex > 0 { totalH += rowSpacing }
+                totalH += rowH
+                idx += colCount
+                rowIndex += 1
+            }
+            return PikiSize(width: max(availW, totalW), height: totalH)
+
         case .scrollView(let axes, _, _):
             let margins = node.scrollContentMargins
             let viewW = proposed.width.flatMap { $0.isFinite ? $0 : nil }
@@ -261,14 +283,17 @@ public final class LayoutEngine: @unchecked Sendable {
 
         case .textField(let placeholder, let text, _, let font, _, _, _):
             let display = text.isEmpty ? placeholder : text
+            let hPad: Double = node.isPlainTextField ? 0 : 24
+            let wrapMaxW: Double? = node.isMultilineTextField
+                ? proposed.width.flatMap { $0.isFinite ? max(1, $0 - hPad) : nil }
+                : nil
             let textSize = rasterizer.measureText(
                 display.isEmpty ? " " : display,
                 fontFamily: font.family,
                 fontSize: font.size,
                 weight: font.weight,
-                maxWidth: nil
+                maxWidth: wrapMaxW
             )
-            let hPad: Double = node.isPlainTextField ? 0 : 24
             let minH: Double = node.isPlainTextField ? max(22, textSize.height + 4) : max(38, textSize.height + 16)
             let minW = max(node.isPlainTextField ? 60 : 120, textSize.width + hPad)
             let w: Double
@@ -414,6 +439,38 @@ public final class LayoutEngine: @unchecked Sendable {
                 let sz = measure(child, proposed: proposed)
                 let childRect = alignedRect(size: sz, in: targetRect, alignment: alignment)
                 layout(child, in: childRect)
+            }
+
+        case .lazyVGrid(let columns, let alignment, let rowSpacing):
+            let flat = node.flattenedChildren()
+            let tracks = resolveGridColumnTracks(columns: columns, availableWidth: rect.width)
+            let colCount = max(1, tracks.count)
+            let gridW = tracks.last.map { $0.x + $0.width } ?? rect.width
+            let originX: Double
+            switch alignment {
+            case .leading: originX = rect.minX
+            case .center: originX = rect.minX + max(0, (rect.width - gridW) / 2)
+            case .trailing: originX = rect.maxX - gridW
+            }
+            var y = rect.minY
+            var idx = 0
+            while idx < flat.count {
+                var rowSizes: [PikiSize] = []
+                var rowH = 0.0
+                for c in 0..<colCount where idx + c < flat.count {
+                    let s = measure(flat[idx + c], proposed: ProposedViewSize(width: tracks[c].width, height: nil))
+                    rowSizes.append(s)
+                    rowH = max(rowH, s.height)
+                }
+                for c in 0..<rowSizes.count {
+                    let child = flat[idx + c]
+                    let sz = rowSizes[c]
+                    let cellRect = PikiRect(x: originX + tracks[c].x, y: y, width: tracks[c].width, height: rowH)
+                    let placed = alignedRect(size: sz, in: cellRect, alignment: .center)
+                    layout(child, in: placed)
+                }
+                y += rowH + rowSpacing
+                idx += colCount
             }
 
         case .scrollView(let axes, _, let defaultAnchorBottom):
@@ -721,6 +778,65 @@ public final class LayoutEngine: @unchecked Sendable {
         case .text, .textField, .divider, .spacer, .color, .linearGradient, .shape, .image:
             break
         }
+    }
+
+    private func resolveGridColumnTracks(
+        columns: [PikiGridColumn],
+        availableWidth: Double
+    ) -> [(x: Double, width: Double)] {
+        guard !columns.isEmpty else {
+            return [(x: 0, width: max(0, availableWidth))]
+        }
+        var expanded: [(kind: PikiGridItemSize, spacing: Double)] = []
+        for col in columns {
+            let sp = col.spacing ?? 8.0
+            if case .adaptive(let minW, let maxW) = col.size {
+                let effectiveMin = max(1, minW)
+                let count = max(1, Int(floor((availableWidth + sp) / (effectiveMin + sp))))
+                for _ in 0..<count {
+                    expanded.append((.flexible(minimum: effectiveMin, maximum: maxW), sp))
+                }
+            } else {
+                expanded.append((col.size, sp))
+            }
+        }
+        let colCount = expanded.count
+        var totalSpacing = 0.0
+        if colCount > 1 {
+            for i in 0..<(colCount - 1) {
+                totalSpacing += expanded[i].spacing
+            }
+        }
+        var fixedTotal = 0.0
+        var flexIndices: [Int] = []
+        var widths = [Double](repeating: 0, count: colCount)
+        for (i, item) in expanded.enumerated() {
+            switch item.kind {
+            case .fixed(let w):
+                widths[i] = max(0, w)
+                fixedTotal += widths[i]
+            case .flexible, .adaptive:
+                flexIndices.append(i)
+            }
+        }
+        if !flexIndices.isEmpty {
+            let remaining = max(0, availableWidth - totalSpacing - fixedTotal)
+            let each = remaining / Double(flexIndices.count)
+            for i in flexIndices {
+                if case .flexible(let minW, let maxW) = expanded[i].kind {
+                    widths[i] = min(max(each, minW), maxW.isFinite ? maxW : each)
+                } else {
+                    widths[i] = each
+                }
+            }
+        }
+        var tracks: [(x: Double, width: Double)] = []
+        var cursorX = 0.0
+        for i in 0..<colCount {
+            tracks.append((x: cursorX, width: widths[i]))
+            cursorX += widths[i] + (i < colCount - 1 ? expanded[i].spacing : 0)
+        }
+        return tracks
     }
 
     private func expandedForSafeAreaIfNeeded(_ rect: PikiRect, for node: RenderNode) -> PikiRect {

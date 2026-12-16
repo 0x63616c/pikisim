@@ -862,9 +862,21 @@ public struct LazyVGrid<Content: View>: View, _PikiRenderable {
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let built = pikiRenderView(content, context: context, path: "\(path)/content")
+        let pikiCols: [PikiGridColumn] = columns.map { item in
+            let sz: PikiGridItemSize
+            switch item.size {
+            case .fixed(let w):
+                sz = .fixed(Double(w))
+            case .flexible(let minW, let maxW):
+                sz = .flexible(minimum: Double(minW), maximum: maxW.isFinite ? Double(maxW) : .infinity)
+            case .adaptive(let minW, let maxW):
+                sz = .adaptive(minimum: Double(minW), maximum: maxW.isFinite ? Double(maxW) : .infinity)
+            }
+            return PikiGridColumn(size: sz, spacing: item.spacing.map(Double.init))
+        }
         return RenderNode(
             path: path,
-            kind: .vstack(alignment: alignment.piki, spacing: Double(spacing ?? 8)),
+            kind: .lazyVGrid(columns: pikiCols, alignment: alignment.piki, spacing: Double(spacing ?? 8)),
             children: built.flattenedChildren()
         )
     }

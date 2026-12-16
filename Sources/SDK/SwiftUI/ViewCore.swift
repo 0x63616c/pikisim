@@ -353,7 +353,13 @@ public struct _SubviewsGroupView<Base: View, Result: View>: View, _PikiRenderabl
 
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let renderedBase = pikiRenderView(base, context: context, path: "\(path)/base")
-        let rawChildren = renderedBase.flattenedChildren().filter {
+        let candidateNodes: [RenderNode]
+        if case .group = renderedBase.kind {
+            candidateNodes = renderedBase.flattenedChildren()
+        } else {
+            candidateNodes = [renderedBase]
+        }
+        let rawChildren = candidateNodes.filter {
             if case .empty = $0.kind { return false }
             return true
         }

@@ -219,17 +219,17 @@ public struct Image: View, Sendable, _PikiRenderable {
     }
 
     public init(_ cgImage: CGImage, scale: CGFloat, orientation: Image.Orientation = .up, label: Text) {
-        _ = (cgImage, scale, orientation, label)
+        _ = (orientation, label)
         self.name = nil
         self.systemName = nil
-        self.base64PNG = nil
+        self.base64PNG = UIImage(cgImage: cgImage, scale: scale, orientation: .up).pngData()?.base64EncodedString()
     }
 
     public init(decorative cgImage: CGImage, scale: CGFloat, orientation: Image.Orientation = .up) {
-        _ = (cgImage, scale, orientation)
+        _ = orientation
         self.name = nil
         self.systemName = nil
-        self.base64PNG = nil
+        self.base64PNG = UIImage(cgImage: cgImage, scale: scale, orientation: .up).pngData()?.base64EncodedString()
     }
 
     public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> Image {
@@ -261,6 +261,11 @@ public struct Image: View, Sendable, _PikiRenderable {
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let tint: PikiColor?
         if renderingModeValue == .original {
+            tint = nil
+        } else if renderingModeValue == .template || systemName != nil {
+            tint = context.inheritedForegroundColor ?? context.inheritedTintColor ?? context.defaultPrimaryColor()
+        } else if base64PNG != nil {
+            // Bitmap photos (UIImage / CGImage) default to original colors in SwiftUI unless explicitly .template.
             tint = nil
         } else {
             tint = context.inheritedForegroundColor ?? context.inheritedTintColor ?? context.defaultPrimaryColor()
@@ -367,10 +372,16 @@ public struct Label<Title: View, Icon: View>: View, _PikiRenderable {
         let iconNode = pikiRenderView(icon, context: context, path: "\(path)/icon")
         let titleNode = pikiRenderView(title, context: context, path: "\(path)/title")
         let resolvedTitle = titleText ?? titleNode.extractText()
-        // In iOS navigation toolbars, Label defaults to icon-only presentation while preserving title for accessibility.
-        if context.inToolbar, case .empty = iconNode.kind {
-            // fall through to HStack if icon is empty
-        } else if context.inToolbar {
+        let styleMode = context.inheritedLabelStyle
+        let iconIsEmpty: Bool
+        if case .empty = iconNode.kind { iconIsEmpty = true } else { iconIsEmpty = false }
+
+        if styleMode == .titleOnly {
+            titleNode.tabItemTitle = resolvedTitle
+            titleNode.tabItemSystemImage = iconSystemName
+            return titleNode
+        }
+        if (styleMode == .iconOnly || (styleMode == .automatic && context.inToolbar)) && !iconIsEmpty {
             iconNode.accessibilityLabel = iconNode.accessibilityLabel ?? resolvedTitle
             iconNode.tabItemTitle = resolvedTitle
             iconNode.tabItemSystemImage = iconSystemName
@@ -539,7 +550,6 @@ public struct Button<Label: View>: View, _PikiRenderable {
             children: [labelNode]
         )
         node.isDisabled = context.inheritedDisabled
-        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }
@@ -611,6 +621,7 @@ public struct TextField<Label: View>: View, _PikiRenderable {
         )
         node.isDisabled = context.inheritedDisabled
         node.isPlainTextField = !context.inheritedTextFieldRounded
+        node.isMultilineTextField = (axis == .vertical)
         return node
     }
 }
@@ -682,6 +693,7 @@ public struct TextEditor: View, _PikiRenderable {
         )
         node.isDisabled = context.inheritedDisabled
         node.isPlainTextField = !context.inheritedTextFieldRounded
+        node.isMultilineTextField = true
         return node
     }
 }
@@ -753,7 +765,6 @@ public struct Toggle<Label: View>: View, _PikiRenderable {
             children: children
         )
         node.isDisabled = context.inheritedDisabled
-        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }

@@ -124,6 +124,29 @@ public struct PikiTabDescriptor: @unchecked Sendable {
     }
 }
 
+public enum PikiLabelStyleMode: Sendable, Hashable {
+    case automatic
+    case iconOnly
+    case titleOnly
+    case titleAndIcon
+}
+
+public enum PikiGridItemSize: Sendable, Hashable {
+    case fixed(Double)
+    case flexible(minimum: Double, maximum: Double)
+    case adaptive(minimum: Double, maximum: Double)
+}
+
+public struct PikiGridColumn: Sendable, Hashable {
+    public var size: PikiGridItemSize
+    public var spacing: Double?
+
+    public init(size: PikiGridItemSize, spacing: Double? = nil) {
+        self.size = size
+        self.spacing = spacing
+    }
+}
+
 // MARK: - RenderNodeKind
 
 public enum RenderNodeKind {
@@ -132,6 +155,7 @@ public enum RenderNodeKind {
     case vstack(alignment: PikiHorizontalAlignment, spacing: Double?)
     case hstack(alignment: PikiVerticalAlignment, spacing: Double?)
     case zstack(alignment: PikiAlignment)
+    case lazyVGrid(columns: [PikiGridColumn], alignment: PikiHorizontalAlignment, spacing: Double)
     case scrollView(axes: PikiAxisSet, showsIndicators: Bool, defaultAnchorBottom: Bool)
     case list
     case navigationStack(
@@ -252,6 +276,7 @@ public final class RenderNode: @unchecked Sendable {
     public var hideNavBackButton: Bool = false
     public var isPrincipalToolbarItem: Bool = false
     public var isPlainTextField: Bool = false
+    public var isMultilineTextField: Bool = false
     public var scrollContentMargins: PikiEdgeInsets = .zero
     public var selectedCandidateIndex: Int = 0
 

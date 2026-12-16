@@ -216,6 +216,7 @@ public final class RenderContext: @unchecked Sendable {
     public var inheritedLineLimit: Int?
     public var inheritedDisabled: Bool
     public var inheritedTextFieldRounded: Bool
+    public var inheritedLabelStyle: PikiLabelStyleMode
     public var inheritedTintColor: PikiColor?
 
     // Collected during a render pass
@@ -251,6 +252,7 @@ public final class RenderContext: @unchecked Sendable {
         self.inheritedLineLimit = nil
         self.inheritedDisabled = false
         self.inheritedTextFieldRounded = false
+        self.inheritedLabelStyle = .automatic
         self.inheritedTintColor = nil
     }
 
