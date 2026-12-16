@@ -372,6 +372,17 @@ public final class ViewHost: @unchecked Sendable {
         )
     }
 
+    /// Rasterizes a pre-snapshotted `DisplayList` into a PNG `ControlResponse`.
+    /// Safe to invoke off the main thread so screenshot encoding never blocks UI events.
+    public func rasterizeScreenshot(displayList dl: DisplayList, scale: Double?) -> ControlResponse {
+        let rendered = rasterizer.renderPNG(displayList: dl, scaleOverride: scale)
+        return .success(.screenshot(
+            pngBase64: rendered.data.base64EncodedString(),
+            width: rendered.width,
+            height: rendered.height
+        ))
+    }
+
     public func contentRoot() -> RenderNode? {
         lock.lock()
         defer { lock.unlock() }
@@ -762,12 +773,7 @@ public final class ViewHost: @unchecked Sendable {
 
         case .screenshot(let scale):
             let dl = displayList()
-            let rendered = rasterizer.renderPNG(displayList: dl, scaleOverride: scale)
-            return .success(.screenshot(
-                pngBase64: rendered.data.base64EncodedString(),
-                width: rendered.width,
-                height: rendered.height
-            ))
+            return rasterizeScreenshot(displayList: dl, scale: scale)
 
         case .tap(let ref, let x, let y):
             do {

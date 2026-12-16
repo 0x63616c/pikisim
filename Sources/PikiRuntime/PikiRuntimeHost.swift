@@ -117,6 +117,12 @@ public enum PikiRuntimeHost {
 
         if let socketPath, !socketPath.isEmpty {
             let srv = UnixSocketServer(socketPath: socketPath) { request in
+                if case .screenshot(let scale) = request {
+                    let dl: DisplayList = Thread.isMainThread
+                        ? host.displayList()
+                        : DispatchQueue.main.sync { host.displayList() }
+                    return host.rasterizeScreenshot(displayList: dl, scale: scale)
+                }
                 if Thread.isMainThread {
                     return host.handle(request)
                 }

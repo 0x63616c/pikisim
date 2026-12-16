@@ -982,6 +982,13 @@ private struct RasterCanvas {
     ) {
         guard currentOpacity > 0.0005, rect.width > 0, rect.height > 0 else { return }
 
+        // 0. SF Symbols ("sf:...") render directly via vector symbol paths without scanning asset catalogs
+        if (base64PNG == nil || base64PNG?.isEmpty == true),
+           let assetName, assetName.hasPrefix("sf:") {
+            drawSymbolFallback(rect: rect, symbolName: assetName, tintColor: tintColor)
+            return
+        }
+
         // 1. Prefer crisp vector SVG rasterization when an SVG asset exists
         if (base64PNG == nil || base64PNG?.isEmpty == true),
            let assetName, !assetName.isEmpty,
@@ -1211,6 +1218,7 @@ private struct RasterCanvas {
     }
 
     internal func loadAssetSVGData(named name: String) -> LoadedSVGAsset? {
+        if name.hasPrefix("sf:") { return nil }
         let fm = FileManager.default
 
         // 1. Exact file path
@@ -1219,35 +1227,13 @@ private struct RasterCanvas {
             return LoadedSVGAsset(data: data, renderingIntent: nil)
         }
 
-        // 2. Direct file inside resourceDirs
-        let directCandidates = name.lowercased().hasSuffix(".svg") ? [name] : [name, "\(name).svg"]
-        for dir in resourceDirs {
-            for candidate in directCandidates {
-                guard candidate.lowercased().hasSuffix(".svg") else { continue }
-                let full = (dir as NSString).appendingPathComponent(candidate)
-                if fm.fileExists(atPath: full),
-                   let data = try? Data(contentsOf: URL(fileURLWithPath: full)), !data.isEmpty {
-                    return LoadedSVGAsset(data: data, renderingIntent: nil)
-                }
-            }
+        return AssetResourceCache.shared.loadSVG(
+            named: name,
+            colorScheme: colorScheme,
+            resourceDirs: resourceDirs
+        ) { setDir in
+            self.loadSVGFromImageset(at: setDir)
         }
-
-        // 3. .xcassets <name>.imageset folders
-        let targetDirName = "\(name.lowercased()).imageset"
-        for dir in resourceDirs {
-            if let enumerator = fm.enumerator(atPath: dir) {
-                while let rel = enumerator.nextObject() as? String {
-                    let lastComp = (rel as NSString).lastPathComponent.lowercased()
-                    if lastComp == targetDirName {
-                        let setDir = (dir as NSString).appendingPathComponent(rel)
-                        if let asset = loadSVGFromImageset(at: setDir) {
-                            return asset
-                        }
-                    }
-                }
-            }
-        }
-        return nil
     }
 
     private func loadSVGFromImageset(at setDir: String) -> LoadedSVGAsset? {
@@ -1314,55 +1300,16 @@ private struct RasterCanvas {
     }
 
     internal func loadAssetImageData(named name: String) -> Data? {
+        if name.hasPrefix("sf:") { return nil }
         let fm = FileManager.default
         if fm.fileExists(atPath: name) {
             return try? Data(contentsOf: URL(fileURLWithPath: name))
         }
 
-        let candidates = [
-            name,
-            "\(name)@2x.png",
-            "\(name)@3x.png",
-            "\(name).png",
-            "\(name).jpg",
-            "\(name).jpeg",
-            "\(name).svg",
-        ]
-
-        let targetDirName = "\(name.lowercased()).imageset"
-        for dir in resourceDirs {
-            for candidate in candidates {
-                let full = (dir as NSString).appendingPathComponent(candidate)
-                if fm.fileExists(atPath: full), let data = try? Data(contentsOf: URL(fileURLWithPath: full)) {
-                    return data
-                }
-            }
-            // Check .xcassets imageset folders
-            if let enumerator = fm.enumerator(atPath: dir) {
-                while let rel = enumerator.nextObject() as? String {
-                    let lastComp = (rel as NSString).lastPathComponent.lowercased()
-                    if lastComp == targetDirName {
-                        let setDir = (dir as NSString).appendingPathComponent(rel)
-                        if let items = try? fm.contentsOfDirectory(atPath: setDir) {
-                            let imgFiles = items.filter {
-                                let l = $0.lowercased()
-                                return l.hasSuffix(".png") || l.hasSuffix(".jpg") || l.hasSuffix(".jpeg") || l.hasSuffix(".svg")
-                            }.sorted()
-                            let preferred = imgFiles.first { $0.lowercased().hasSuffix(".svg") }
-                                ?? imgFiles.first { $0.contains("@2x") }
-                                ?? imgFiles.first
-                            if let file = preferred {
-                                let p = (setDir as NSString).appendingPathComponent(file)
-                                if let data = try? Data(contentsOf: URL(fileURLWithPath: p)) {
-                                    return data
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return nil
+        return AssetResourceCache.shared.loadImageData(
+            named: name,
+            resourceDirs: resourceDirs
+        )
     }
 
     private mutating func drawSymbolFallback(rect: PikiRect, symbolName: String, tintColor: PikiColor?) {
@@ -1786,5 +1733,172 @@ private struct RasterCanvas {
             lineWidth: 2.0,
             cornerRadius: r
         )
+    }
+}
+
+/// Thread-safe process-wide index and content cache for image & SVG assets inside `resourceDirs`.
+/// Eliminates repeated recursive `FileManager.enumerator` directory walks on every rasterized frame.
+private final class AssetResourceCache: @unchecked Sendable {
+    static let shared = AssetResourceCache()
+
+    private struct DirIndex {
+        /// Lowercased `<name>.imageset` -> ordered full paths of matching `.imageset` folders.
+        var imagesets: [String: [String]] = [:]
+    }
+
+    private let lock = NSLock()
+    private var dirIndices: [String: DirIndex] = [:]
+    private var svgCache: [String: RasterCanvas.LoadedSVGAsset?] = [:]
+    private var imageDataCache: [String: Data?] = [:]
+
+    private init() {}
+
+    private func index(for dir: String) -> DirIndex {
+        lock.lock()
+        if let existing = dirIndices[dir] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
+        var built = DirIndex()
+        let fm = FileManager.default
+        if let enumerator = fm.enumerator(atPath: dir) {
+            while let rel = enumerator.nextObject() as? String {
+                let lastComp = (rel as NSString).lastPathComponent
+                let lower = lastComp.lowercased()
+                if lower == ".git" || lower == ".build" || lower == ".swiftpm" || lower == "node_modules" {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                if lower.hasSuffix(".imageset") {
+                    let full = (dir as NSString).appendingPathComponent(rel)
+                    built.imagesets[lower, default: []].append(full)
+                    enumerator.skipDescendants()
+                }
+            }
+        }
+
+        lock.lock()
+        dirIndices[dir] = built
+        lock.unlock()
+        return built
+    }
+
+    func loadSVG(
+        named name: String,
+        colorScheme: ColorSchemeMode,
+        resourceDirs: [String],
+        imagesetLoader: (String) -> RasterCanvas.LoadedSVGAsset?
+    ) -> RasterCanvas.LoadedSVGAsset? {
+        guard !resourceDirs.isEmpty else { return nil }
+        let cacheKey = "\(name)|\(colorScheme.rawValue)|\(resourceDirs.joined(separator: ":"))"
+
+        lock.lock()
+        if let hit = svgCache[cacheKey] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        let fm = FileManager.default
+        let lowerName = name.lowercased()
+        let directCandidates = lowerName.hasSuffix(".svg") ? [name] : [name, "\(name).svg"]
+        var resolved: RasterCanvas.LoadedSVGAsset?
+
+        // 1. Direct SVG file in resourceDirs
+        outerDirect: for dir in resourceDirs {
+            for candidate in directCandidates {
+                guard candidate.lowercased().hasSuffix(".svg") else { continue }
+                let full = (dir as NSString).appendingPathComponent(candidate)
+                if fm.fileExists(atPath: full),
+                   let data = try? Data(contentsOf: URL(fileURLWithPath: full)), !data.isEmpty {
+                    resolved = RasterCanvas.LoadedSVGAsset(data: data, renderingIntent: nil)
+                    break outerDirect
+                }
+            }
+        }
+
+        // 2. Indexed .xcassets <name>.imageset folders
+        if resolved == nil {
+            let targetDirName = "\(lowerName).imageset"
+            outerSet: for dir in resourceDirs {
+                let idx = index(for: dir)
+                if let setDirs = idx.imagesets[targetDirName] {
+                    for setDir in setDirs {
+                        if let asset = imagesetLoader(setDir) {
+                            resolved = asset
+                            break outerSet
+                        }
+                    }
+                }
+            }
+        }
+
+        lock.lock()
+        svgCache[cacheKey] = resolved
+        lock.unlock()
+        return resolved
+    }
+
+    func loadImageData(named name: String, resourceDirs: [String]) -> Data? {
+        guard !resourceDirs.isEmpty else { return nil }
+        let cacheKey = "\(name)|\(resourceDirs.joined(separator: ":"))"
+
+        lock.lock()
+        if let hit = imageDataCache[cacheKey] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        let fm = FileManager.default
+        let candidates = [
+            name,
+            "\(name)@2x.png",
+            "\(name)@3x.png",
+            "\(name).png",
+            "\(name).jpg",
+            "\(name).jpeg",
+            "\(name).svg",
+        ]
+        let targetDirName = "\(name.lowercased()).imageset"
+        var resolved: Data?
+
+        outer: for dir in resourceDirs {
+            for candidate in candidates {
+                let full = (dir as NSString).appendingPathComponent(candidate)
+                if fm.fileExists(atPath: full), let data = try? Data(contentsOf: URL(fileURLWithPath: full)) {
+                    resolved = data
+                    break outer
+                }
+            }
+            let idx = index(for: dir)
+            if let setDirs = idx.imagesets[targetDirName] {
+                for setDir in setDirs {
+                    if let items = try? fm.contentsOfDirectory(atPath: setDir) {
+                        let imgFiles = items.filter {
+                            let l = $0.lowercased()
+                            return l.hasSuffix(".png") || l.hasSuffix(".jpg") || l.hasSuffix(".jpeg") || l.hasSuffix(".svg")
+                        }.sorted()
+                        let preferred = imgFiles.first { $0.lowercased().hasSuffix(".svg") }
+                            ?? imgFiles.first { $0.contains("@2x") }
+                            ?? imgFiles.first
+                        if let file = preferred {
+                            let p = (setDir as NSString).appendingPathComponent(file)
+                            if let data = try? Data(contentsOf: URL(fileURLWithPath: p)) {
+                                resolved = data
+                                break outer
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        lock.lock()
+        imageDataCache[cacheKey] = resolved
+        lock.unlock()
+        return resolved
     }
 }

@@ -9,8 +9,7 @@
     { id: 'iphone-16-pro', name: 'iPhone 16 Pro', dims: '402×874', kind: 'phone', group: 'iphone' },
     { id: 'iphone-16', name: 'iPhone 16', dims: '393×852', kind: 'phone', group: 'iphone' },
     { id: 'iphone-se', name: 'iPhone SE', dims: '375×667', kind: 'phone', group: 'iphone' },
-    { id: 'iphone-duo-outside', name: 'iPhone Duo (Outside)', dims: '466×678', kind: 'fold', group: 'duo' },
-    { id: 'iphone-duo-inside', name: 'iPhone Duo (Inside)', dims: '951×669', kind: 'fold', group: 'duo' },
+    { id: 'iphone-duo-outside', matchIds: ['iphone-duo-outside', 'iphone-duo-inside'], name: 'iPhone Duo', dims: 'Foldable', kind: 'fold', group: 'duo' },
     { id: 'ipad-pro-13', name: 'iPad Pro 13"', dims: '1032×1376', kind: 'tablet', group: 'ipad' },
   ];
 
@@ -24,7 +23,11 @@
     return `<svg class="dropdown-kind-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10.5" y1="5" x2="13.5" y2="5"/></svg>`;
   }
 
-  const DEVICE_LABEL_MAP = Object.fromEntries(DEVICE_PRESETS.map(p => [p.id, p.name]));
+  const DEVICE_LABEL_MAP = {
+    ...Object.fromEntries(DEVICE_PRESETS.map(p => [p.id, p.name])),
+    'iphone-duo-outside': 'iPhone Duo (Outside)',
+    'iphone-duo-inside': 'iPhone Duo (Inside)',
+  };
 
   const urlParams = new URLSearchParams(window.location.search);
   const paramSim = urlParams.get('sim');
@@ -1028,14 +1031,17 @@
     const orientation = ds.orientation || (inferredLandscape ? 'landscape' : 'portrait');
     const isDuoOutside = ds.deviceId === 'iphone-duo-outside';
     const isDuoInside = ds.deviceId === 'iphone-duo-inside';
-    const activePreset = DEVICE_PRESETS.find(p => p.id === ds.deviceId) || DEVICE_PRESETS[1];
+    const isDuo = isDuoOutside || isDuoInside;
+    const matchesPreset = (p, id) => p.id === id || (Array.isArray(p.matchIds) && p.matchIds.includes(id));
+    const activePreset = DEVICE_PRESETS.find(p => matchesPreset(p, ds.deviceId)) || DEVICE_PRESETS[1];
+    const activeTriggerDims = isDuoInside ? '951×669' : (isDuoOutside ? '466×678' : activePreset.dims);
     const isDropdownOpen = state.deviceDropdownOpen;
 
     let prevGroup = null;
     const presetOptionsHtml = DEVICE_PRESETS.map(p => {
       const divider = prevGroup && prevGroup !== p.group ? `<div class="dropdown-divider" role="separator"></div>` : '';
       prevGroup = p.group;
-      const isSelected = p.id === ds.deviceId;
+      const isSelected = matchesPreset(p, ds.deviceId);
       return `${divider}<button
         type="button"
         class="dropdown-option ${isSelected ? 'selected' : ''}"
@@ -1088,7 +1094,7 @@
                   <span class="dropdown-trigger-label">${escapeHtml(activePreset.name)}</span>
                 </span>
                 <span class="dropdown-trigger-right">
-                  <span class="dropdown-dims mono">${escapeHtml(activePreset.dims)}</span>
+                  <span class="dropdown-dims mono">${escapeHtml(activeTriggerDims)}</span>
                   <svg class="dropdown-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </span>
               </button>
@@ -1109,16 +1115,17 @@
             </div>
           </div>
 
+          ${isDuo ? `
           <div class="setting-row">
             <div class="setting-label">
-              <span>iPhone Duo Screen</span>
-              <span>${isDuoInside ? 'Unfolded inner display' : (isDuoOutside ? 'Folded cover display' : 'Foldable screen mode')}</span>
+              <span>Screen</span>
+              <span>${isDuoInside ? 'Unfolded inner display' : 'Folded cover display'}</span>
             </div>
             <div class="segmented" role="group" aria-label="iPhone Duo screen">
               <button id="btnDuoOutside" class="${isDuoOutside ? 'active' : ''}" type="button">Outside</button>
               <button id="btnDuoInside" class="${isDuoInside ? 'active' : ''}" type="button">Inside</button>
             </div>
-          </div>
+          </div>` : ''}
         </div>
 
         <div class="card">
@@ -1193,8 +1200,9 @@
       $menu.querySelectorAll('.dropdown-option').forEach(opt => {
         opt.addEventListener('click', () => {
           const nextId = opt.dataset.deviceId;
+          const preset = DEVICE_PRESETS.find(p => p.id === nextId);
           closeDeviceDropdown(false);
-          if (nextId && nextId !== ds.deviceId) {
+          if (nextId && !(preset && matchesPreset(preset, ds.deviceId))) {
             sendAction(simId, { device: { _0: { setDevice: { _0: nextId } } } });
           }
         });
@@ -1206,12 +1214,18 @@
     document.getElementById('btnOrientLandscape').addEventListener('click', () => {
       sendAction(simId, { device: { _0: { setOrientation: { _0: 'landscape' } } } });
     });
-    document.getElementById('btnDuoOutside').addEventListener('click', () => {
-      sendAction(simId, { device: { _0: { setDevice: { _0: 'iphone-duo-outside' } } } });
-    });
-    document.getElementById('btnDuoInside').addEventListener('click', () => {
-      sendAction(simId, { device: { _0: { setDevice: { _0: 'iphone-duo-inside' } } } });
-    });
+    const $btnDuoOutside = document.getElementById('btnDuoOutside');
+    if ($btnDuoOutside) {
+      $btnDuoOutside.addEventListener('click', () => {
+        sendAction(simId, { device: { _0: { setDevice: { _0: 'iphone-duo-outside' } } } });
+      });
+    }
+    const $btnDuoInside = document.getElementById('btnDuoInside');
+    if ($btnDuoInside) {
+      $btnDuoInside.addEventListener('click', () => {
+        sendAction(simId, { device: { _0: { setDevice: { _0: 'iphone-duo-inside' } } } });
+      });
+    }
     document.getElementById('btnDeviceBack').addEventListener('click', () => {
       sendAction(simId, { back: {} });
     });
@@ -1735,9 +1749,16 @@
     }, 120);
   });
 
+  let pollInFlight = false;
   async function pollVisibleStates() {
-    const targets = visibleSims();
-    await Promise.all(targets.map(s => fetchSimState(s.id)));
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const targets = visibleSims();
+      await Promise.all(targets.map(s => fetchSimState(s.id)));
+    } finally {
+      pollInFlight = false;
+    }
   }
 
   async function init() {
