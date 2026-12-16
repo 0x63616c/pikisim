@@ -582,10 +582,117 @@ final class PikiLayoutTests: XCTestCase {
             return nil
         }.first
         XCTAssertNotNil(redFill)
-        // Floating partial sheet is inset 10pt from left/right/bottom with fitted height (~140 + 16 = 156pt)
+        // Floating partial sheet is inset 10pt from left/right/bottom with fitted height (~140 + 24 = 164pt)
         XCTAssertEqual(redFill?.minX ?? 0, 10, accuracy: 1.5)
         XCTAssertEqual(redFill?.maxY ?? 0, 864, accuracy: 1.5)
         XCTAssertLessThan(redFill?.height ?? 999, 200)
         XCTAssertGreaterThan(redFill?.height ?? 0, 130)
+    }
+
+    func testHStackWrapsFlexibleTextBesideFixedButton() {
+        let host = pikiMakeViewHost(
+            device: .iPhone17Pro,
+            includeDeviceChrome: false
+        ) {
+            HStack(spacing: 12) {
+                Text("Know when friends comment, send a friend request, or when we have news to share.")
+                    .font(.system(size: 15))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Turn on") {}
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+            .padding(16)
+        }
+
+        let tree = host.describe()
+        func findNode(_ node: SemanticNode, where pred: (SemanticNode) -> Bool) -> SemanticNode? {
+            if pred(node) { return node }
+            for c in node.children {
+                if let hit = findNode(c, where: pred) { return hit }
+            }
+            return nil
+        }
+        let textNode = findNode(tree.root) { $0.role == .text && ($0.label ?? "").contains("Know when") }
+        let btnNode = findNode(tree.root) { $0.role == .button && $0.label == "Turn on" }
+        XCTAssertNotNil(textNode)
+        XCTAssertNotNil(btnNode)
+        // Both text and button must remain strictly inside the 402pt viewport (16pt padding each side)
+        XCTAssertGreaterThanOrEqual(textNode!.frame.minX, 15.0)
+        XCTAssertLessThanOrEqual(btnNode!.frame.maxX, 387.0)
+        XCTAssertLessThan(textNode!.frame.maxX, btnNode!.frame.minX + 1.0)
+        // Wrapped text must grow taller than a single line
+        XCTAssertGreaterThan(textNode!.frame.height, 26.0)
+    }
+
+    func testNavigationStack54ptBarAnd12ptToolbarSpacing() {
+        let host = pikiMakeViewHost(
+            device: .iPhone17Pro,
+            includeDeviceChrome: true
+        ) {
+            NavigationStack {
+                Color.clear
+                    .frame(width: 100, height: 100)
+                    .accessibilityIdentifier("body-box")
+                    .navigationTitle("Title")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("A") {}
+                                .buttonStyle(.plain)
+                                .frame(width: 44, height: 44)
+                                .accessibilityIdentifier("btn-a")
+                        }
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("B") {}
+                                .buttonStyle(.plain)
+                                .frame(width: 44, height: 44)
+                                .accessibilityIdentifier("btn-b")
+                        }
+                    }
+            }
+        }
+        let tree = host.describe()
+        func findById(_ node: SemanticNode, _ id: String) -> SemanticNode? {
+            if node.identifier == id { return node }
+            for c in node.children {
+                if let hit = findById(c, id) { return hit }
+            }
+            return nil
+        }
+        let btnA = findById(tree.root, "btn-a")
+        let btnB = findById(tree.root, "btn-b")
+        XCTAssertNotNil(btnA)
+        XCTAssertNotNil(btnB)
+        // 16pt leading margin, 44pt button width, 12pt toolbar spacing -> B starts at 16 + 44 + 12 = 72
+        XCTAssertEqual(btnA!.frame.minX, 16.0, accuracy: 1.0)
+        XCTAssertEqual(btnB!.frame.minX, 72.0, accuracy: 1.0)
+        XCTAssertEqual(LayoutEngine.navBarHeight, 54.0)
+    }
+
+    func testIPhoneDuoSizeClassAndVerticalBarLayout() {
+        struct TraitProbeView: View {
+            @Environment(\.horizontalSizeClass) var hClass
+            @Environment(\.toolbarVerticalEdge) var barEdge
+            var body: some View {
+                Text("\(hClass == .regular ? "reg" : "cmp")-\(barEdge == .trailing ? "trailing" : "none")")
+                    .accessibilityIdentifier("trait-label")
+            }
+        }
+
+        let hostOut = pikiMakeViewHost(device: .iPhoneDuoOutside, includeDeviceChrome: true) {
+            TraitProbeView()
+        }
+        XCTAssertTrue(hostOut.describe().formatCompact().contains("cmp-trailing"))
+
+        let hostIn = pikiMakeViewHost(device: .iPhoneDuoInside, includeDeviceChrome: true) {
+            TraitProbeView()
+        }
+        XCTAssertTrue(hostIn.describe().formatCompact().contains("reg-trailing"))
+
+        let host17 = pikiMakeViewHost(device: .iPhone17Pro, includeDeviceChrome: true) {
+            TraitProbeView()
+        }
+        XCTAssertTrue(host17.describe().formatCompact().contains("cmp-none"))
     }
 }

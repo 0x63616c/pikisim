@@ -541,8 +541,11 @@ public struct Tab<Value: Hashable, Content: View, TabLabel: View>: View, _PikiRe
     func _pikiRender(context: RenderContext, path: String) -> RenderNode {
         let child = pikiRenderView(content, context: context, path: "\(path)/tabContent")
         let labelNode = pikiRenderView(label, context: context, path: "\(path)/tabLabel")
+        let imageInfo = labelNode.extractImageInfo()
         child.tabItemTitle = labelNode.tabItemTitle ?? labelNode.extractText()
-        child.tabItemSystemImage = labelNode.tabItemSystemImage
+        child.tabItemSystemImage = labelNode.tabItemSystemImage ?? imageInfo?.systemName
+        child.tabItemImageName = labelNode.tabItemImageName ?? imageInfo?.assetName
+        child.tabItemImageBase64PNG = labelNode.tabItemImageBase64PNG ?? imageInfo?.base64PNG
         if let value {
             child.tabTag = AnyHashable(value)
         }
@@ -598,6 +601,8 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, _PikiRende
                 index: i,
                 title: node.tabItemTitle ?? "Tab \(i + 1)",
                 systemImage: node.tabItemSystemImage,
+                imageName: node.tabItemImageName,
+                imageBase64PNG: node.tabItemImageBase64PNG,
                 tag: node.tabTag,
                 content: node
             )

@@ -823,17 +823,40 @@
   }
 
   function ensureDeviceCardDimensions(simId, snap) {
-    const frameEl = $simsGrid.querySelector(`[data-screen-sim="${CSS.escape(simId)}"]`);
-    if (!frameEl) return;
     const newW = snap?.tree?.device?.width || snap?.displayList?.width;
     const newH = snap?.tree?.device?.height || snap?.displayList?.height;
+    const newDevId = snap?.tree?.device?.id || snap?.deviceState?.deviceId || '';
+    const newOrient = snap?.deviceState?.orientation || ((newW && newH && newW > newH) ? 'landscape' : 'portrait');
+    const newFold = snap?.tree?.device?.foldMode || '';
+
+    if (state.viewMode === 'compare' && simId === state.selectedSimId) {
+      const cmpBox = $compareWorkspace.querySelector('[data-compare-piki-meta]');
+      if (!cmpBox) {
+        renderCompareWorkspace();
+        return;
+      }
+      const curW = parseFloat(cmpBox.dataset.ptW);
+      const curH = parseFloat(cmpBox.dataset.ptH);
+      const curDevId = cmpBox.dataset.deviceId || '';
+      const curOrient = cmpBox.dataset.orientation || '';
+      const curFold = cmpBox.dataset.foldMode || '';
+      if (
+        (newW && newH && (Math.abs(newW - curW) > 1 || Math.abs(newH - curH) > 1)) ||
+        (newDevId && newDevId !== curDevId) ||
+        (newOrient && newOrient !== curOrient) ||
+        (newFold !== curFold)
+      ) {
+        renderCompareWorkspace();
+      }
+      return;
+    }
+
+    const frameEl = $simsGrid.querySelector(`[data-screen-sim="${CSS.escape(simId)}"]`);
+    if (!frameEl) return;
     const curW = parseFloat(frameEl.dataset.ptW);
     const curH = parseFloat(frameEl.dataset.ptH);
-    const newDevId = snap?.tree?.device?.id || snap?.deviceState?.deviceId || '';
     const curDevId = frameEl.dataset.deviceId || '';
-    const newOrient = snap?.deviceState?.orientation || ((newW && newH && newW > newH) ? 'landscape' : 'portrait');
     const curOrient = frameEl.dataset.orientation || '';
-    const newFold = snap?.tree?.device?.foldMode || '';
     const curFold = frameEl.dataset.foldMode || '';
 
     if (
@@ -1738,19 +1761,44 @@
     }
     const snap = state.simStates.get(sim.id);
     const device = snap?.tree?.device || {
+      id: sim.deviceId || 'iphone-16-pro',
       width: snap?.displayList?.width || 402,
       height: snap?.displayList?.height || 874,
       cornerRadius: 55,
       name: sim.deviceId || 'iPhone 16 Pro',
+      foldMode: '',
     };
+    const orientation = snap?.deviceState?.orientation || (device.width > device.height ? 'landscape' : 'portrait');
+    const foldMode = device.foldMode || '';
     const isSideBySide = state.compare.mode === 'side-by-side';
-    const maxH = Math.max(420, Math.min(window.innerHeight - 230, 680));
-    const maxW = isSideBySide ? Math.floor((($stage.clientWidth || 960) - 120) / 2) : 440;
-    const scale = Math.min(maxH / device.height, maxW / device.width, 0.82);
+    const isWide = device.width > device.height;
+    const maxH = Math.max(380, Math.min(window.innerHeight - 230, isWide ? 540 : 680));
+    const stageAvailW = Math.max(640, ($stage.clientWidth || 960) - 96);
+    const maxW = isSideBySide
+      ? Math.floor(stageAvailW / 2)
+      : Math.min(stageAvailW, isWide ? 820 : 480);
+    const scale = Math.min(maxH / device.height, maxW / device.width, 0.85);
     const frameW = Math.round(device.width * scale);
     const frameH = Math.round(device.height * scale);
-    const radius = Math.max(18, Math.round((device.cornerRadius || 48) * scale));
+    const radius = Math.max(12, Math.round((device.cornerRadius || 48) * scale));
     const hasRef = Boolean(state.compare.refDataUrl);
+
+    // Match reference box aspect ratio in side-by-side when iOS Sim & Piki have different form factors
+    let refFrameW = frameW;
+    let refFrameH = frameH;
+    if (isSideBySide && state.compare.refImage && state.compare.refImage.naturalWidth > 0 && state.compare.refImage.naturalHeight > 0) {
+      const rw = state.compare.refImage.naturalWidth;
+      const rh = state.compare.refImage.naturalHeight;
+      const pikiAspect = device.width / device.height;
+      const refAspect = rw / rh;
+      if (Math.abs(pikiAspect - refAspect) > 0.04) {
+        const refScale = Math.min(maxH / (rh / 3), maxW / (rw / 3), 0.85);
+        refFrameW = Math.round((rw / 3) * refScale);
+        refFrameH = Math.round((rh / 3) * refScale);
+      }
+    }
+
+    const pikiMetaAttrs = `data-compare-piki-meta data-pt-w="${device.width}" data-pt-h="${device.height}" data-device-id="${escapeHtml(device.id || '')}" data-orientation="${escapeHtml(orientation)}" data-fold-mode="${escapeHtml(foldMode)}"`;
 
     const toolbarHtml = `
       <div class="compare-toolbar">
@@ -1780,19 +1828,19 @@
     let stageHtml = '';
     if (state.compare.mode === 'side-by-side') {
       stageHtml = `
-        <div class="compare-stage">
+        <div class="compare-stage" ${pikiMetaAttrs}>
           <div class="compare-panel">
             <div class="compare-panel-label">
               <span>${escapeHtml(state.compare.refLabel)}</span>
               <span class="compare-panel-badge">Reference</span>
             </div>
-            <div class="compare-frame-box" data-compare-ref-box style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+            <div class="compare-frame-box" data-compare-ref-box style="width:${refFrameW}px;height:${refFrameH}px;border-radius:${radius}px;">
               ${refBoxContent}
             </div>
           </div>
           <div class="compare-panel">
             <div class="compare-panel-label">
-              <span>Piki · ${escapeHtml(sim.appName || sim.id)}</span>
+              <span>Piki · ${escapeHtml(device.name || sim.appName || sim.id)}</span>
               <span class="compare-panel-badge mono">${Math.round(device.width)}×${Math.round(device.height)}</span>
             </div>
             <div class="compare-frame-box" data-compare-piki-box style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
@@ -1804,7 +1852,7 @@
     } else if (state.compare.mode === 'slider') {
       const wipe = state.compare.wipePercent;
       stageHtml = `
-        <div class="compare-stage">
+        <div class="compare-stage" ${pikiMetaAttrs}>
           <div class="compare-panel">
             <div class="compare-panel-label">
               <span>Drag to wipe · Click to tap</span>
@@ -1826,7 +1874,7 @@
       `;
     } else {
       stageHtml = `
-        <div class="compare-stage">
+        <div class="compare-stage" ${pikiMetaAttrs}>
           <div class="compare-panel">
             <div class="compare-panel-label">
               <span>Pixel Diff Heatmap</span>

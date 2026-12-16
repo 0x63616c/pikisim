@@ -199,7 +199,7 @@ open class UNUserNotificationCenter: NSObject, @unchecked Sendable {
 
     private let lock = NSLock()
     private weak var _delegate: (any UNUserNotificationCenterDelegate)?
-    private var _authorizationStatus: UNAuthorizationStatus = .authorized
+    private var _authorizationStatus: UNAuthorizationStatus = .notDetermined
     private var _badgeCount: Int = 0
     private var _pending: [UNNotificationRequest] = []
     private var _delivered: [UNNotification] = []

@@ -112,13 +112,25 @@ public struct PikiTabDescriptor: @unchecked Sendable {
     public var index: Int
     public var title: String
     public var systemImage: String?
+    public var imageName: String?
+    public var imageBase64PNG: String?
     public var tag: AnyHashable?
     public var content: RenderNode
 
-    public init(index: Int, title: String, systemImage: String? = nil, tag: AnyHashable? = nil, content: RenderNode) {
+    public init(
+        index: Int,
+        title: String,
+        systemImage: String? = nil,
+        imageName: String? = nil,
+        imageBase64PNG: String? = nil,
+        tag: AnyHashable? = nil,
+        content: RenderNode
+    ) {
         self.index = index
         self.title = title
         self.systemImage = systemImage
+        self.imageName = imageName
+        self.imageBase64PNG = imageBase64PNG
         self.tag = tag
         self.content = content
     }
@@ -311,6 +323,7 @@ public final class RenderNode: @unchecked Sendable {
     public var presentationDetents: [PikiPresentationDetent]? = nil
     public var presentationBackground: PikiColor? = nil
     public var presentationDragIndicator: PikiPresentationDragIndicator? = nil
+    public var symbolFontSize: Double? = nil
 
     // Semantic / accessibility metadata
     public var accessibilityIdentifier: String?
@@ -337,6 +350,8 @@ public final class RenderNode: @unchecked Sendable {
     public var tabTag: AnyHashable?
     public var tabItemTitle: String?
     public var tabItemSystemImage: String?
+    public var tabItemImageName: String?
+    public var tabItemImageBase64PNG: String?
 
     // Layout pass outputs
     public var frame: PikiRect = .zero
@@ -514,5 +529,18 @@ public final class RenderNode: @unchecked Sendable {
     public func containsNavigationStack() -> Bool {
         if case .navigationStack = kind { return true }
         return children.contains { $0.containsNavigationStack() }
+    }
+
+    /// Recursively finds the first `.image` node in a subtree (used to extract icons for `Tab` / `.tabItem`).
+    public func extractImageInfo() -> (systemName: String?, assetName: String?, base64PNG: String?)? {
+        if case .image(let name, let systemName, let base64PNG, _, _, _) = kind {
+            return (systemName, name, base64PNG)
+        }
+        for child in children {
+            if let found = child.extractImageInfo() {
+                return found
+            }
+        }
+        return nil
     }
 }

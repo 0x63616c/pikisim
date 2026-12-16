@@ -212,6 +212,8 @@ public final class ViewHost: @unchecked Sendable {
         // Run layout inside RenderContext so GeometryReader closures have access to StateStore & Environment
         engine.fullScreenBounds = fullBounds
         engine.safeAreaBounds = safeBounds
+        engine.usesVerticalBar = device.usesVerticalBar
+        engine.isRegularHorizontalSizeClass = device.isRegularHorizontalSizeClass
         RenderContext.$current.withValue(context) {
             let rootSize = engine.measure(
                 builtRoot,
@@ -1736,8 +1738,10 @@ public final class ViewHost: @unchecked Sendable {
                 }
                 if let title, !title.isEmpty, !hasPrincipalTitle {
                     let titleColor: PikiColor = colorScheme == .dark ? .white : .black
+                    let titleY = device.usesVerticalBar ? (barRect.minY + 25) : (barRect.minY + 11)
+                    let titleInset: Double = device.usesVerticalBar ? 16 : 80
                     commands.append(.text(
-                        rect: PikiRect(x: barRect.minX + 80, y: barRect.minY + 11, width: max(0, barRect.width - 160), height: 22),
+                        rect: PikiRect(x: barRect.minX + titleInset, y: titleY, width: max(0, barRect.width - titleInset * 2), height: 22),
                         text: title,
                         fontFamily: nil,
                         fontSize: 17,
@@ -1760,20 +1764,34 @@ public final class ViewHost: @unchecked Sendable {
                 emitCommands(for: tabs[idx].content, into: &commands)
 
                 if !node.tabItemFrames.isEmpty {
-                    let barH = LayoutEngine.tabBarHeight
-                    let barRect = PikiRect(x: node.frame.minX, y: node.frame.maxY - barH, width: node.frame.width, height: barH)
                     let barBg = colorScheme == .dark
                         ? PikiColor(r: 0.10, g: 0.10, b: 0.11, a: 0.96)
                         : PikiColor(r: 0.97, g: 0.97, b: 0.98, a: 0.96)
                     let sepColor = colorScheme == .dark
                         ? PikiColor(r: 0.22, g: 0.22, b: 0.24, a: 1)
                         : PikiColor(r: 0.84, g: 0.84, b: 0.86, a: 1)
-                    commands.append(.fillRect(rect: barRect, color: barBg, cornerRadius: 0))
-                    commands.append(.fillRect(
-                        rect: PikiRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 0.5),
-                        color: sepColor,
-                        cornerRadius: 0
-                    ))
+
+                    if device.usesVerticalBar {
+                        if let first = node.tabItemFrames.first, let last = node.tabItemFrames.last {
+                            let pillRect = PikiRect(
+                                x: first.minX - 2,
+                                y: first.minY - 8,
+                                width: first.width + 4,
+                                height: (last.maxY - first.minY) + 16
+                            )
+                            commands.append(.fillRect(rect: pillRect, color: barBg, cornerRadius: 24))
+                            commands.append(.strokeRect(rect: pillRect, color: sepColor, lineWidth: 0.5, cornerRadius: 24))
+                        }
+                    } else {
+                        let barH = LayoutEngine.tabBarHeight
+                        let barRect = PikiRect(x: node.frame.minX, y: node.frame.maxY - barH, width: node.frame.width, height: barH)
+                        commands.append(.fillRect(rect: barRect, color: barBg, cornerRadius: 0))
+                        commands.append(.fillRect(
+                            rect: PikiRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 0.5),
+                            color: sepColor,
+                            cornerRadius: 0
+                        ))
+                    }
 
                     for (i, tab) in tabs.enumerated() where i < node.tabItemFrames.count {
                         let f = node.tabItemFrames[i]
@@ -1784,6 +1802,14 @@ public final class ViewHost: @unchecked Sendable {
                                 rect: PikiRect(x: f.midX - 11, y: f.minY + 6, width: 22, height: 22),
                                 assetName: "sf:\(sym)",
                                 base64PNG: nil,
+                                contentMode: "aspectFit",
+                                tintColor: tint
+                            ))
+                        } else if tab.imageName != nil || tab.imageBase64PNG != nil {
+                            commands.append(.image(
+                                rect: PikiRect(x: f.midX - 11, y: f.minY + 6, width: 22, height: 22),
+                                assetName: tab.imageName,
+                                base64PNG: tab.imageBase64PNG,
                                 contentMode: "aspectFit",
                                 tintColor: tint
                             ))
@@ -2160,89 +2186,238 @@ public final class ViewHost: @unchecked Sendable {
         let isLandscape = device.width > device.height
         let showDynamicIslandBar = device.hasDynamicIsland && !isLandscape
 
-        // Match real iOS status bar geometry (measured on iPhone 17 Pro @3x):
-        // "9:41" (x=56.67..88.67, y=26.33..39.00), signal (x=288.00..307.33), Wi-Fi (x=313.67..332.00), battery (x=339.00..366.67).
-        let statusY = showDynamicIslandBar ? 22.0 : 4.0
-        let leftEarWidth = showDynamicIslandBar ? max(90.0, (device.width - 126.0) / 2.0) : 80.0
-        let leftInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.leading + 8.0) : 20.0
-        let rightInset = showDynamicIslandBar
-            ? 35.33
-            : ((device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.trailing + 8.0) : 24.0)
-
-        commands.append(.text(
-            rect: PikiRect(
-                x: showDynamicIslandBar ? 6.33 : leftInset,
-                y: statusY,
-                width: showDynamicIslandBar ? (leftEarWidth - 4.0) : 64.0,
-                height: 21.0
-            ),
-            text: "9:41",
-            fontFamily: nil,
-            fontSize: showDynamicIslandBar ? 17.0 : 15.0,
-            weight: .semibold,
-            italic: false,
-            color: fg,
-            alignment: showDynamicIslandBar ? .center : .leading,
-            lineLimit: 1
-        ))
-
-        // Right-side status indicators (signal bars, Wi-Fi, battery)
-        let rightEdge = device.width - rightInset
-        let iconBottomY = showDynamicIslandBar ? 38.67 : (statusY + 16.0)
-
-        // Solid 100% iOS battery pill + terminal nub (25.0×13.0pt body + 2.0×5.0pt cap)
-        let batBodyW: Double = 25.0
-        let batH: Double = 13.0
-        let batX = rightEdge - batBodyW - 2.67
-        let batY = showDynamicIslandBar ? 26.33 : (iconBottomY - batH)
-        commands.append(.fillRect(
-            rect: PikiRect(x: batX, y: batY, width: batBodyW, height: batH),
-            color: fg,
-            cornerRadius: 4.33
-        ))
-        commands.append(.fillRect(
-            rect: PikiRect(x: batX + batBodyW + 0.67, y: batY + 4.0, width: 2.0, height: 5.0),
-            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.90),
-            cornerRadius: 1.0
-        ))
-
-        // Wi-Fi / Offline indicator
-        let wifiW: Double = 18.33
-        let wifiH: Double = 13.33
-        let wifiX = batX - 7.0 - wifiW
-        if isOffline {
+        if device.usesVerticalBar {
+            // Apple iOS 27 iPhone Duo vertical bar: status items sit at the top of the 84pt trailing bar.
+            let barW = LayoutEngine.verticalBarWidth
+            let barX = device.width - barW
             commands.append(.text(
-                rect: PikiRect(x: wifiX - 28, y: statusY, width: 44, height: 18),
-                text: "OFF",
+                rect: PikiRect(x: barX + 4, y: 14, width: barW - 8, height: 20),
+                text: "9:41",
                 fontFamily: nil,
-                fontSize: 10,
-                weight: .bold,
+                fontSize: 15.0,
+                weight: .semibold,
                 italic: false,
-                color: .orange,
-                alignment: .trailing,
+                color: fg,
+                alignment: .center,
                 lineLimit: 1
             ))
-        } else {
-            // Crisp iOS cellular signal bars (4 ascending rounded pills, w=3.33, stride=5.333, bottom=38.67)
-            let barHeights: [Double] = [6.33, 8.33, 10.67, 13.0]
-            let sigStartX = wifiX - 6.33 - 19.33
+            let rowBottomY = 50.0
+            let clusterW = 58.0
+            let clusterX = barX + (barW - clusterW) * 0.5
+            let barHeights: [Double] = [4.0, 5.5, 7.5, 9.5]
             for i in 0..<4 {
-                let barH = barHeights[i]
-                let barX = sigStartX + Double(i) * 5.333
+                let bh = barHeights[i]
                 commands.append(.fillRect(
-                    rect: PikiRect(x: barX, y: iconBottomY - barH, width: 3.33, height: barH),
+                    rect: PikiRect(x: clusterX + Double(i) * 3.8, y: rowBottomY - bh, width: 2.5, height: bh),
                     color: fg,
-                    cornerRadius: 1.67
+                    cornerRadius: 1.2
                 ))
             }
-            // Curved iOS Wi-Fi symbol (exact 22:16 viewBox matching 18.33×13.33pt)
             commands.append(.image(
-                rect: PikiRect(x: wifiX, y: showDynamicIslandBar ? 25.67 : (iconBottomY - wifiH), width: wifiW, height: wifiH),
+                rect: PikiRect(x: clusterX + 18.0, y: rowBottomY - 10.0, width: 13.5, height: 10.0),
                 assetName: "sf:wifi",
                 base64PNG: nil,
                 contentMode: "aspectFit",
                 tintColor: fg
             ))
+            let batX = clusterX + 35.5
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX, y: rowBottomY - 9.5, width: 19.0, height: 9.5),
+                color: fg,
+                cornerRadius: 3.0
+            ))
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX + 19.6, y: rowBottomY - 6.5, width: 1.6, height: 3.6),
+                color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.90),
+                cornerRadius: 0.8
+            ))
+        } else if showDynamicIslandBar {
+            // Dynamic Island iPhones (iPhone 16 393×852 @top=59, iPhone 16/17/18 Pro 402×874 @top=62, Pro Max 440×956):
+            // Scale vertical baseline from safeArea.top and center left/right clusters inside their Dynamic Island ears.
+            let earWidth = max(90.0, (device.width - 126.0) / 2.0)
+            let iconBottomY = device.safeArea.top - 23.33
+            let statusY = iconBottomY - 16.67
+
+            commands.append(.text(
+                rect: PikiRect(
+                    x: 6.33,
+                    y: statusY,
+                    width: earWidth - 4.0,
+                    height: 21.0
+                ),
+                text: "9:41",
+                fontFamily: nil,
+                fontSize: 17.0,
+                weight: .semibold,
+                italic: false,
+                color: fg,
+                alignment: .center,
+                lineLimit: 1
+            ))
+
+            let clusterW: Double = 78.67
+            let rightInset = max(18.0, (earWidth - clusterW) * 0.5 + 5.5)
+            let rightEdge = device.width - rightInset
+
+            let batBodyW: Double = 25.0
+            let batH: Double = 13.0
+            let batX = rightEdge - batBodyW - 2.67
+            let batY = iconBottomY - batH + 0.67
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX, y: batY, width: batBodyW, height: batH),
+                color: fg,
+                cornerRadius: 4.33
+            ))
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX + batBodyW + 0.67, y: batY + 4.0, width: 2.0, height: 5.0),
+                color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.90),
+                cornerRadius: 1.0
+            ))
+
+            let wifiW: Double = 18.33
+            let wifiH: Double = 13.33
+            let wifiX = batX - 7.0 - wifiW
+            if isOffline {
+                commands.append(.text(
+                    rect: PikiRect(x: wifiX - 28, y: statusY, width: 44, height: 18),
+                    text: "OFF",
+                    fontFamily: nil,
+                    fontSize: 10,
+                    weight: .bold,
+                    italic: false,
+                    color: .orange,
+                    alignment: .trailing,
+                    lineLimit: 1
+                ))
+            } else {
+                let barHeights: [Double] = [6.33, 8.33, 10.67, 13.0]
+                let sigStartX = wifiX - 6.33 - 19.33
+                for i in 0..<4 {
+                    let barH = barHeights[i]
+                    let barX = sigStartX + Double(i) * 5.333
+                    commands.append(.fillRect(
+                        rect: PikiRect(x: barX, y: iconBottomY - barH, width: 3.33, height: barH),
+                        color: fg,
+                        cornerRadius: 1.67
+                    ))
+                }
+                commands.append(.image(
+                    rect: PikiRect(x: wifiX, y: iconBottomY - wifiH + 0.33, width: wifiW, height: wifiH),
+                    assetName: "sf:wifi",
+                    base64PNG: nil,
+                    contentMode: "aspectFit",
+                    tintColor: fg
+                ))
+            }
+        } else if !device.hasDynamicIsland && device.width < 500 && !isLandscape {
+            // Classic compact non-Dynamic-Island iPhone (e.g. iPhone SE 375×667 @2x, safeArea.top = 20):
+            // Left: 4 signal bars + "Carrier" + Wi-Fi; Center: "9:41 AM"; Right: 100% solid battery pill.
+            let iconBottomY = 15.0
+            if !isOffline {
+                let barHeights: [Double] = [4.0, 6.0, 8.5, 10.5]
+                for i in 0..<4 {
+                    let barH = barHeights[i]
+                    commands.append(.fillRect(
+                        rect: PikiRect(x: 6.5 + Double(i) * 4.5, y: iconBottomY - barH, width: 3.0, height: barH),
+                        color: fg,
+                        cornerRadius: 1.2
+                    ))
+                }
+                commands.append(.text(
+                    rect: PikiRect(x: 27.0, y: 3.0, width: 42.0, height: 14.0),
+                    text: "Carrier",
+                    fontFamily: nil,
+                    fontSize: 12.0,
+                    weight: .regular,
+                    italic: false,
+                    color: fg,
+                    alignment: .leading,
+                    lineLimit: 1
+                ))
+                commands.append(.image(
+                    rect: PikiRect(x: 70.0, y: 4.0, width: 15.5, height: 11.0),
+                    assetName: "sf:wifi",
+                    base64PNG: nil,
+                    contentMode: "aspectFit",
+                    tintColor: fg
+                ))
+            }
+            commands.append(.text(
+                rect: PikiRect(x: (device.width - 80.0) * 0.5, y: 3.0, width: 80.0, height: 14.0),
+                text: "9:41 AM",
+                fontFamily: nil,
+                fontSize: 12.0,
+                weight: .semibold,
+                italic: false,
+                color: fg,
+                alignment: .center,
+                lineLimit: 1
+            ))
+            let batX = device.width - 30.5
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX, y: 4.0, width: 22.0, height: 11.5),
+                color: fg,
+                cornerRadius: 3.5
+            ))
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX + 23.0, y: 7.0, width: 2.0, height: 5.0),
+                color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.90),
+                cornerRadius: 1.0
+            ))
+        } else {
+            // iPad / iPhone Duo Inside Portrait / Landscape phone compact top bar
+            let statusY = 4.0
+            let leftInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.leading + 8.0) : 20.0
+            let rightInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.trailing + 8.0) : 24.0
+            commands.append(.text(
+                rect: PikiRect(x: leftInset, y: statusY, width: 64.0, height: 18.0),
+                text: "9:41",
+                fontFamily: nil,
+                fontSize: 14.0,
+                weight: .semibold,
+                italic: false,
+                color: fg,
+                alignment: .leading,
+                lineLimit: 1
+            ))
+            let rightEdge = device.width - rightInset
+            let iconBottomY = statusY + 14.0
+            let batBodyW: Double = 24.0
+            let batH: Double = 12.0
+            let batX = rightEdge - batBodyW - 2.67
+            let batY = iconBottomY - batH
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX, y: batY, width: batBodyW, height: batH),
+                color: fg,
+                cornerRadius: 3.8
+            ))
+            commands.append(.fillRect(
+                rect: PikiRect(x: batX + batBodyW + 0.67, y: batY + 3.5, width: 2.0, height: 5.0),
+                color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.90),
+                cornerRadius: 1.0
+            ))
+            let wifiW: Double = 17.0
+            let wifiH: Double = 12.4
+            let wifiX = batX - 6.5 - wifiW
+            if !isOffline {
+                let barHeights: [Double] = [5.5, 7.5, 9.5, 11.5]
+                let sigStartX = wifiX - 6.0 - 18.0
+                for i in 0..<4 {
+                    let barH = barHeights[i]
+                    commands.append(.fillRect(
+                        rect: PikiRect(x: sigStartX + Double(i) * 5.0, y: iconBottomY - barH, width: 3.0, height: barH),
+                        color: fg,
+                        cornerRadius: 1.5
+                    ))
+                }
+                commands.append(.image(
+                    rect: PikiRect(x: wifiX, y: iconBottomY - wifiH, width: wifiW, height: wifiH),
+                    assetName: "sf:wifi",
+                    base64PNG: nil,
+                    contentMode: "aspectFit",
+                    tintColor: fg
+                ))
+            }
         }
 
         // Home Indicator pill

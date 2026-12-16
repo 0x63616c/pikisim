@@ -3,6 +3,8 @@ import Observation
 import PikiProtocol
 import PikiRuntime
 import PikiSwiftUI
+import PikiUIKit
+import PikiSystemShims
 
 // MARK: - Exact CounterApp View (matching Examples/CounterApp/Sources/CounterApp.swift)
 
@@ -525,22 +527,31 @@ final class PikiRuntimeTests: XCTestCase {
         XCTAssertEqual(DeviceProfile.named("duo-outside"), .iPhoneDuoOutside)
         XCTAssertEqual(DeviceProfile.named("duo-inside"), .iPhoneDuoInside)
 
-        // Verify iPhone Duo Outside & Inside metadata and dimensions
+        // Verify iPhone Duo Outside & Inside metadata, scale, vertical bar & size classes
+        XCTAssertEqual(DeviceProfile.iPhone16.scale, 3.0)
+        XCTAssertEqual(DeviceProfile.iPhone16Pro.scale, 3.0)
+
         let duoOut = DeviceProfile.iPhoneDuoOutside
         XCTAssertEqual(duoOut.width, 466)
         XCTAssertEqual(duoOut.height, 678)
+        XCTAssertEqual(duoOut.scale, 3.0)
         XCTAssertTrue(duoOut.isFoldable)
         XCTAssertEqual(duoOut.foldMode, "outside")
         XCTAssertEqual(duoOut.hingeEdge, "leading")
-        XCTAssertTrue(duoOut.hasDynamicIsland)
+        XCTAssertTrue(duoOut.usesVerticalBar)
+        XCTAssertFalse(duoOut.isRegularHorizontalSizeClass)
+        XCTAssertEqual(duoOut.safeArea.trailing, 84)
 
         let duoIn = DeviceProfile.iPhoneDuoInside
         XCTAssertEqual(duoIn.width, 951)
         XCTAssertEqual(duoIn.height, 669)
+        XCTAssertEqual(duoIn.scale, 3.0)
         XCTAssertTrue(duoIn.isFoldable)
         XCTAssertEqual(duoIn.foldMode, "inside")
         XCTAssertEqual(duoIn.hingeEdge, "center")
         XCTAssertFalse(duoIn.hasDynamicIsland)
+        XCTAssertTrue(duoIn.usesVerticalBar)
+        XCTAssertTrue(duoIn.isRegularHorizontalSizeClass)
 
         // Verify oriented(for:) for portrait-native and landscape-native devices
         let phoneLandscape = DeviceProfile.iPhone16Pro.oriented(for: .landscape)
@@ -551,10 +562,14 @@ final class PikiRuntimeTests: XCTestCase {
         let duoInLandscape = duoIn.oriented(for: .landscape)
         XCTAssertEqual(duoInLandscape.width, 951)
         XCTAssertEqual(duoInLandscape.height, 669)
+        XCTAssertTrue(duoInLandscape.usesVerticalBar)
 
         let duoInPortrait = duoIn.oriented(for: .portrait)
         XCTAssertEqual(duoInPortrait.width, 669)
         XCTAssertEqual(duoInPortrait.height, 951)
+        XCTAssertFalse(duoInPortrait.usesVerticalBar)
+        XCTAssertTrue(duoInPortrait.isRegularHorizontalSizeClass)
+        XCTAssertEqual(duoInPortrait.safeArea, PikiEdgeInsets(top: 24, leading: 0, bottom: 21, trailing: 0))
 
         // Backward-compatible DeviceState Codable decoding when orientation is omitted
         let legacyJSON = #"{"isOffline":false,"colorScheme":"dark","deviceId":"iphone-16-pro","injectedPhotos":[],"pendingPushes":[]}"#
@@ -663,6 +678,96 @@ final class PikiRuntimeTests: XCTestCase {
         let clearNetResp = host.handle(.clearNetwork)
         XCTAssertTrue(clearNetResp.ok)
         XCTAssertTrue(PikiNetworkStore.shared.entries().isEmpty)
+    }
+
+    @MainActor
+    func testUIViewRepresentableMountsInWindowAndFiresVerticalBarEdgeTraits() async {
+        final class TraitSpyView: PikiUIKit.UIView {
+            var observedEdges: [PikiUIKit.UIVerticalBarEdge] = []
+            var hadWindowOnDidMove = false
+
+            override init(frame: CGRect) {
+                super.init(frame: frame)
+                registerForTraitChanges(PikiUIKit.UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (v: TraitSpyView, _) in
+                    if v.window != nil {
+                        v.observedEdges.append(v.traitCollection.verticalBarEdge)
+                    }
+                }
+            }
+
+            required init?(coder: NSCoder) { nil }
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                hadWindowOnDidMove = (window != nil)
+                if window != nil {
+                    observedEdges.append(traitCollection.verticalBarEdge)
+                }
+            }
+        }
+
+        final class Box: @unchecked Sendable {
+            var spy: TraitSpyView?
+        }
+
+        struct ProbeRep: UIViewRepresentable {
+            let box: Box
+            func makeUIView(context: Context) -> TraitSpyView {
+                MainActor.assumeIsolated {
+                    let v = TraitSpyView(frame: .zero)
+                    box.spy = v
+                    return v
+                }
+            }
+            func updateUIView(_ uiView: TraitSpyView, context: Context) {}
+        }
+
+        let box = Box()
+        let host = pikiMakeViewHost(appName: "DuoProbe", device: .iPhone17Pro) {
+            ProbeRep(box: box)
+        }
+        _ = host.describe()
+        XCTAssertNotNil(box.spy)
+        XCTAssertTrue(box.spy?.hadWindowOnDidMove == true, "UIViewRepresentable must mount inside a non-nil UIWindow")
+        XCTAssertEqual(box.spy?.observedEdges.last, .unspecified)
+
+        // Switch live to iPhone Duo Outside -> trait observer must fire with .trailing
+        _ = host.handle(.device(.setDevice("iphone-duo-outside")))
+        _ = host.describe()
+        XCTAssertEqual(box.spy?.observedEdges.last, .trailing)
+
+        // Verify UNUserNotificationCenter defaults to .notDetermined (matching fresh iOS install)
+        let settings = await PikiSystemShims.UNUserNotificationCenter.current().notificationSettings()
+        XCTAssertEqual(settings.authorizationStatus, .notDetermined)
+    }
+
+    func testTabViewVerticalBarExtractsCustomAssetIcons() {
+        struct CustomTabApp: View {
+            @State private var selected = 0
+            var body: some View {
+                TabView(selection: $selected) {
+                    Tab(value: 0) {
+                        Text("Feed")
+                    } label: {
+                        Label { Text("Feed") } icon: { Image("feedIcon") }
+                    }
+                    Tab("Settings", systemImage: "gearshape", value: 1) {
+                        Text("Settings")
+                    }
+                }
+            }
+        }
+
+        let host = pikiMakeViewHost(appName: "CustomTabs", device: .iPhoneDuoOutside) {
+            CustomTabApp()
+        }
+        let dl = host.displayList()
+        let imageAssets = dl.commands.compactMap { cmd -> String? in
+            if case .image(_, let assetName, _, _, _) = cmd { return assetName }
+            return nil
+        }
+        XCTAssertTrue(imageAssets.contains("feedIcon"), "Custom asset icon in Tab label must emit .image command; got \(imageAssets)")
+        XCTAssertTrue(imageAssets.contains("sf:gearshape"), "SF Symbol in Tab label must emit sf: command; got \(imageAssets)")
     }
 
     // MARK: - Helpers

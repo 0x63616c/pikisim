@@ -166,6 +166,23 @@ open class UITraitCollection: NSObject, @unchecked Sendable {
     public let layoutDirection: UIUserInterfaceLayoutDirection
     public var verticalBarEdge: UIVerticalBarEdge = .unspecified
 
+    public init(
+        userInterfaceStyle: UIUserInterfaceStyle = .light,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .phone,
+        displayScale: CGFloat = 2.0,
+        preferredContentSizeCategory: UIContentSizeCategory = .large,
+        layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
+        verticalBarEdge: UIVerticalBarEdge = .unspecified
+    ) {
+        self.userInterfaceStyle = userInterfaceStyle
+        self.userInterfaceIdiom = userInterfaceIdiom
+        self.displayScale = displayScale
+        self.preferredContentSizeCategory = preferredContentSizeCategory
+        self.layoutDirection = layoutDirection
+        self.verticalBarEdge = verticalBarEdge
+        super.init()
+    }
+
     public override init() {
         self.userInterfaceStyle = .light
         self.userInterfaceIdiom = .phone
@@ -208,18 +225,21 @@ open class UITraitCollection: NSObject, @unchecked Sendable {
         var scale: CGFloat = 2.0
         var category: UIContentSizeCategory = .large
         var direction: UIUserInterfaceLayoutDirection = .leftToRight
+        var barEdge: UIVerticalBarEdge = .unspecified
         for tc in traitCollections {
             if tc.userInterfaceStyle != .unspecified { style = tc.userInterfaceStyle }
             if tc.userInterfaceIdiom != .unspecified { idiom = tc.userInterfaceIdiom }
             if tc.displayScale > 0 { scale = tc.displayScale }
             if tc.preferredContentSizeCategory != .unspecified { category = tc.preferredContentSizeCategory }
             direction = tc.layoutDirection
+            if tc.verticalBarEdge != .unspecified { barEdge = tc.verticalBarEdge }
         }
         self.userInterfaceStyle = style
         self.userInterfaceIdiom = idiom
         self.displayScale = scale
         self.preferredContentSizeCategory = category
         self.layoutDirection = direction
+        self.verticalBarEdge = barEdge
         super.init()
     }
 }
@@ -506,7 +526,30 @@ open class UIView: UIResponder {
     open var overrideUserInterfaceStyle: UIUserInterfaceStyle = .unspecified
     open var effectiveUserInterfaceLayoutDirection: UIUserInterfaceLayoutDirection = .leftToRight
     open var safeAreaInsets: UIEdgeInsets = .zero
-    open var traitCollection: UITraitCollection = .current
+    private var _overrideTraitCollection: UITraitCollection?
+    private var _lastNotifiedTraitCollection: UITraitCollection?
+    private var _traitChangeHandlers: [(UIView, UITraitCollection) -> Void] = []
+
+    open var traitCollection: UITraitCollection {
+        get { _overrideTraitCollection ?? UITraitCollection.current }
+        set { _overrideTraitCollection = newValue }
+    }
+
+    public func pikiSyncTraitCollection(_ next: UITraitCollection) {
+        let prev = _lastNotifiedTraitCollection
+        let changed = prev == nil
+            || prev?.verticalBarEdge != next.verticalBarEdge
+            || prev?.userInterfaceStyle != next.userInterfaceStyle
+            || prev?.displayScale != next.displayScale
+            || prev?.userInterfaceIdiom != next.userInterfaceIdiom
+        _lastNotifiedTraitCollection = next
+        if changed {
+            let old = prev ?? UITraitCollection()
+            for handler in _traitChangeHandlers {
+                handler(self, old)
+            }
+        }
+    }
     open var tag: Int = 0
 
     // Accessibility
@@ -635,7 +678,13 @@ open class UIView: UIResponder {
         _ traits: [AnyHashable],
         handler: @escaping (T, UITraitCollection) -> Void
     ) -> any UITraitChangeRegistration {
-        _PikiTraitChangeRegistration()
+        _ = traits
+        _traitChangeHandlers.append { view, prev in
+            if let typed = view as? T {
+                handler(typed, prev)
+            }
+        }
+        return _PikiTraitChangeRegistration()
     }
 
     open func layoutIfNeeded() {
@@ -844,6 +893,9 @@ open class UIControl: UIView {
 
 @MainActor
 open class UIWindow: UIView {
+    /// Shared host window used when mounting SwiftUI `UIViewRepresentable` views so `view.window != nil`.
+    public static let pikiSharedWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+
     public struct Level: RawRepresentable, Hashable, Comparable, Sendable {
         public var rawValue: CGFloat
         public init(rawValue: CGFloat) { self.rawValue = rawValue }

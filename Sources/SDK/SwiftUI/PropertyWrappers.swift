@@ -330,7 +330,15 @@ public struct EnvironmentValues {
             }
             if self.storage.values[ObjectIdentifier(HorizontalSizeClassEnvironmentKey.self)] == nil {
                 self.storage.values[ObjectIdentifier(HorizontalSizeClassEnvironmentKey.self)] =
-                    context.device.width >= 700 ? UserInterfaceSizeClass.regular : UserInterfaceSizeClass.compact
+                    context.device.isRegularHorizontalSizeClass ? UserInterfaceSizeClass.regular : UserInterfaceSizeClass.compact
+            }
+            if self.storage.values[ObjectIdentifier(VerticalSizeClassEnvironmentKey.self)] == nil {
+                self.storage.values[ObjectIdentifier(VerticalSizeClassEnvironmentKey.self)] =
+                    context.device.isCompactVerticalSizeClass ? UserInterfaceSizeClass.compact : UserInterfaceSizeClass.regular
+            }
+            if self.storage.values[ObjectIdentifier(ToolbarVerticalEdgeEnvironmentKey.self)] == nil,
+               context.device.isFoldable {
+                self.storage.values[ObjectIdentifier(ToolbarVerticalEdgeEnvironmentKey.self)] = HorizontalEdge.trailing
             }
             if self.storage.values[ObjectIdentifier(DismissEnvironmentKey.self)] == nil, let host = context.host {
                 self.storage.values[ObjectIdentifier(DismissEnvironmentKey.self)] = DismissAction { [weak host] in

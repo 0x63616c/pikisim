@@ -118,6 +118,16 @@ public protocol App {
     @SceneBuilder var body: Self.Body { get }
 }
 
+private func pikiSyncUIKitHostTraits(from ctx: RenderContext) {
+    UITraitCollection.current = UITraitCollection(
+        userInterfaceStyle: ctx.colorScheme == .dark ? .dark : .light,
+        userInterfaceIdiom: ctx.device.id.hasPrefix("ipad") ? .pad : .phone,
+        displayScale: CGFloat(ctx.device.scale),
+        verticalBarEdge: ctx.device.isFoldable ? .trailing : .unspecified
+    )
+    UIScreen.pikiUpdateMain(width: ctx.device.width, height: ctx.device.height, scale: ctx.device.scale)
+}
+
 extension App {
     public static func main() {
         let appName = String(describing: Self.self)
@@ -126,6 +136,7 @@ extension App {
             guard let ctx = RenderContext.current else {
                 return RenderNode(path: "root", kind: .empty)
             }
+            pikiSyncUIKitHostTraits(from: ctx)
             let app: Self
             if let existing = cachedApp {
                 app = existing
@@ -161,6 +172,7 @@ public func pikiMakeAppHost<A: App>(
             guard let ctx = RenderContext.current else {
                 return RenderNode(path: "root", kind: .empty)
             }
+            pikiSyncUIKitHostTraits(from: ctx)
             let app: A
             if let existing = cachedApp {
                 app = existing

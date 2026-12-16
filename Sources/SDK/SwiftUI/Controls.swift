@@ -270,7 +270,7 @@ public struct Image: View, Sendable, _PikiRenderable {
         } else {
             tint = context.inheritedForegroundColor ?? context.inheritedTintColor ?? context.defaultPrimaryColor()
         }
-        return RenderNode(
+        let node = RenderNode(
             path: path,
             kind: .image(
                 name: name,
@@ -281,6 +281,10 @@ public struct Image: View, Sendable, _PikiRenderable {
                 tintColor: tint
             )
         )
+        if systemName != nil {
+            node.symbolFontSize = context.inheritedFont.size
+        }
+        return node
     }
 }
 

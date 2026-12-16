@@ -175,6 +175,24 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
         width > height ? .landscape : .portrait
     }
 
+    /// True on regular-width displays (iPad, iPhone Duo inner display).
+    public var isRegularHorizontalSizeClass: Bool {
+        foldMode == "inside" || id.hasPrefix("ipad") || width >= 660
+    }
+
+    /// True on compact-height phone landscapes.
+    public var isCompactVerticalSizeClass: Bool {
+        !isRegularHorizontalSizeClass && width > height
+    }
+
+    /// Apple iOS 27 iPhone Duo places navigation & tab bars along a vertical trailing edge
+    /// on its outer display and on its inner display in landscape (horizontal on inner portrait).
+    public var usesVerticalBar: Bool {
+        guard isFoldable else { return false }
+        if foldMode == "outside" { return true }
+        return width > height
+    }
+
     public func oriented(for orientation: OrientationMode) -> DeviceProfile {
         var copy = self
         switch orientation {
@@ -182,7 +200,11 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
             if width < height {
                 copy.width = height
                 copy.height = width
-                if hasDynamicIsland {
+                if isFoldable && foldMode == "inside" {
+                    copy.safeArea = PikiEdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84)
+                } else if isFoldable && foldMode == "outside" {
+                    copy.safeArea = PikiEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84)
+                } else if hasDynamicIsland {
                     copy.safeArea = PikiEdgeInsets(top: 20, leading: 59, bottom: 21, trailing: 59)
                 }
             }
@@ -190,7 +212,11 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
             if width > height {
                 copy.width = height
                 copy.height = width
-                if hasDynamicIsland && (safeArea.leading > 0 || safeArea.trailing > 0) {
+                if isFoldable && foldMode == "inside" {
+                    copy.safeArea = PikiEdgeInsets(top: 24, leading: 0, bottom: 21, trailing: 0)
+                } else if isFoldable && foldMode == "outside" {
+                    copy.safeArea = PikiEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84)
+                } else if hasDynamicIsland && (safeArea.leading > 0 || safeArea.trailing > 0) {
                     if let canonical = DeviceProfile.named(id), canonical.width <= canonical.height {
                         copy.safeArea = canonical.safeArea
                     } else {
@@ -229,7 +255,7 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
         name: "iPhone 16 Pro",
         width: 402,
         height: 874,
-        scale: 2.0,
+        scale: 3.0,
         safeArea: PikiEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
         cornerRadius: 55,
         hasDynamicIsland: true
@@ -240,7 +266,7 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
         name: "iPhone 16",
         width: 393,
         height: 852,
-        scale: 2.0,
+        scale: 3.0,
         safeArea: PikiEdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0),
         cornerRadius: 48,
         hasDynamicIsland: true
@@ -262,10 +288,10 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
         name: "iPhone Duo (Outside)",
         width: 466,
         height: 678,
-        scale: 2.0,
-        safeArea: PikiEdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0),
+        scale: 3.0,
+        safeArea: PikiEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
         cornerRadius: 59,
-        hasDynamicIsland: true,
+        hasDynamicIsland: false,
         isFoldable: true,
         foldMode: "outside",
         hingeEdge: "leading"
@@ -276,8 +302,8 @@ public struct DeviceProfile: Codable, Sendable, Equatable {
         name: "iPhone Duo (Inside)",
         width: 951,
         height: 669,
-        scale: 2.0,
-        safeArea: PikiEdgeInsets(top: 24, leading: 0, bottom: 21, trailing: 0),
+        scale: 3.0,
+        safeArea: PikiEdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84),
         cornerRadius: 55,
         hasDynamicIsland: false,
         isFoldable: true,

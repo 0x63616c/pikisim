@@ -1492,18 +1492,32 @@ private struct RasterCanvas {
               <line x1="18.8" y1="5.2" x2="17.1" y2="6.9"/><line x1="6.9" y1="17.1" x2="5.2" y2="18.8"/>
             </svg>
             """
-        case "bell", "bell.fill", "bell.badge", "bell.badge.fill":
+        case "bell", "bell.badge":
             return """
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18 15 V10 C18 6.7 15.3 4 12 4 C8.7 4 6 6.7 6 10 V15 L4 17.5 H20 L18 15 Z"/>
-              <path d="M10 19.5 C10.6 20.6 13.4 20.6 14 19.5"/>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18.2 14.8 V10.2 C18.2 6.6 15.5 3.8 12 3.8 C8.5 3.8 5.8 6.6 5.8 10.2 V14.8 L3.8 17.4 H20.2 L18.2 14.8 Z"/>
+              <path d="M9.6 19.6 C10.3 21.0 13.7 21.0 14.4 19.6"/>
             </svg>
             """
-        case "person", "person.fill", "person.crop.circle", "person.crop.circle.fill":
+        case "bell.fill", "bell.badge.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000" stroke="#000" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18.2 14.8 V10.2 C18.2 6.6 15.5 3.8 12 3.8 C8.5 3.8 5.8 6.6 5.8 10.2 V14.8 L3.8 17.4 H20.2 L18.2 14.8 Z"/>
+              <path d="M9.6 19.4 C10.3 21.0 13.7 21.0 14.4 19.4 Z"/>
+            </svg>
+            """
+        case "person", "person.crop.circle":
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="8" r="3.6"/>
               <path d="M5 20 C5.5 16.2 8.2 14.2 12 14.2 C15.8 14.2 18.5 16.2 19 20"/>
+            </svg>
+            """
+        case "person.fill", "person.crop.circle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000" stroke="none">
+              <circle cx="12" cy="7.2" r="4.6"/>
+              <path d="M2.2 21.0 C2.2 15.6 6.2 12.6 12 12.6 C17.8 12.6 21.8 15.6 21.8 21.0 C21.8 21.8 21.1 22.4 20.2 22.4 H3.8 C2.9 22.4 2.2 21.8 2.2 21.0 Z"/>
             </svg>
             """
         case "person.2", "person.2.fill":
@@ -1700,9 +1714,9 @@ private struct RasterCanvas {
         case "person.badge.plus", "person.crop.circle.badge.plus":
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="10" cy="8" r="3.4"/>
-              <path d="M3.5 19.5 C4 16 6.7 14 10 14 C12.2 14 14.1 14.9 15.2 16.4"/>
-              <line x1="18.5" y1="12.5" x2="18.5" y2="19.5"/><line x1="15" y1="16" x2="22" y2="16"/>
+              <circle cx="9.8" cy="7.6" r="3.6"/>
+              <path d="M2.8 19.8 C3.3 15.8 6.2 13.6 9.8 13.6 C11.7 13.6 13.3 14.2 14.5 15.2"/>
+              <line x1="18.2" y1="13.2" x2="18.2" y2="20.4"/><line x1="14.6" y1="16.8" x2="21.8" y2="16.8"/>
             </svg>
             """
         case "arrow.up.right":

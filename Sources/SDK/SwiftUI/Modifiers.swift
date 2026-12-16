@@ -1237,8 +1237,11 @@ public extension View {
         return _PikiModifierView(content: self) { context, path, renderChild in
             let child = renderChild()
             let labelNode = pikiRenderView(labelView, context: context, path: "\(path)/tabItem")
+            let imageInfo = labelNode.extractImageInfo()
             child.tabItemTitle = labelNode.tabItemTitle ?? labelNode.extractText()
-            child.tabItemSystemImage = labelNode.tabItemSystemImage
+            child.tabItemSystemImage = labelNode.tabItemSystemImage ?? imageInfo?.systemName
+            child.tabItemImageName = labelNode.tabItemImageName ?? imageInfo?.assetName
+            child.tabItemImageBase64PNG = labelNode.tabItemImageBase64PNG ?? imageInfo?.base64PNG
             return child
         }
     }
@@ -1410,6 +1413,7 @@ public protocol UIViewRepresentable: View {
 private final class _UIViewRepBox<C, V> {
     let coordinator: C
     let uiView: V
+    var lastTraitKey: String = ""
     init(coordinator: C, uiView: V) {
         self.coordinator = coordinator
         self.uiView = uiView
@@ -1424,12 +1428,56 @@ public extension UIViewRepresentable {
 
     internal func _pikiRenderRepresentable(context: RenderContext, path: String) -> RenderNode {
         let storageKey = "\(path)/uiviewrep"
-        let env = EnvironmentValues()
+        let env = EnvironmentValues(storage: context.environment, context: context)
+        let currentTraits = UITraitCollection(
+            userInterfaceStyle: context.colorScheme == .dark ? .dark : .light,
+            userInterfaceIdiom: context.device.id.hasPrefix("ipad") ? .pad : .phone,
+            displayScale: CGFloat(context.device.scale),
+            verticalBarEdge: context.device.isFoldable ? .trailing : .unspecified
+        )
+        UITraitCollection.current = currentTraits
+        UIScreen.pikiUpdateMain(width: context.device.width, height: context.device.height, scale: context.device.scale)
+
+        var isNew = false
         let box: _UIViewRepBox<Coordinator, UIViewType> = context.stateStore.readOrInit(key: storageKey) {
+            isNew = true
             let coord = makeCoordinator()
             let repCtx = UIViewRepresentableContext<Self>(coordinator: coord, environment: env)
             let v = makeUIView(context: repCtx)
             return _UIViewRepBox(coordinator: coord, uiView: v)
+        }
+        if let uiView = box.uiView as? UIView {
+            let traitKey = "\(currentTraits.userInterfaceStyle.rawValue):\(currentTraits.userInterfaceIdiom.rawValue):\(currentTraits.displayScale):\(currentTraits.verticalBarEdge.rawValue)"
+            let traitsChanged = box.lastTraitKey != traitKey
+            if isNew || traitsChanged {
+                box.lastTraitKey = traitKey
+                let host = context.host
+                let needsDidMove = isNew
+                let devW = context.device.width
+                let devH = context.device.height
+                let attachAndSync: @MainActor () -> Void = {
+                    let win = UIWindow.pikiSharedWindow
+                    win.frame = CGRect(x: 0, y: 0, width: devW, height: devH)
+                    if uiView.window == nil {
+                        win.addSubview(uiView)
+                    } else if needsDidMove {
+                        uiView.didMoveToWindow()
+                    }
+                    uiView.pikiSyncTraitCollection(currentTraits)
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        attachAndSync()
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            attachAndSync()
+                            host?.markDirty()
+                        }
+                    }
+                }
+            }
         }
         let repCtx = UIViewRepresentableContext<Self>(coordinator: box.coordinator, environment: env)
         updateUIView(box.uiView, context: repCtx)

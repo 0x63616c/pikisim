@@ -26,10 +26,15 @@ public final class LayoutEngine: @unchecked Sendable {
     public let scrollOffsetClamper: (String, PikiPoint, PikiSize, PikiSize) -> PikiPoint
     public var fullScreenBounds: PikiRect?
     public var safeAreaBounds: PikiRect?
+    public var usesVerticalBar: Bool = false
+    public var isRegularHorizontalSizeClass: Bool = false
     private var containerSizeStack: [PikiSize] = []
 
     public static let defaultStackSpacing: Double = 8.0
-    public static let navBarHeight: Double = 44.0
+    public static let navBarHeight: Double = 54.0
+    public static let navBarControlsHeight: Double = 44.0
+    public static let toolbarItemSpacing: Double = 12.0
+    public static let verticalBarWidth: Double = 84.0
     public static let tabBarHeight: Double = 54.0
 
     public init(
@@ -349,6 +354,12 @@ public final class LayoutEngine: @unchecked Sendable {
             return PikiSize(width: w, height: h)
 
         case .text(let content, let font, _, _, let lineLimit):
+            let lineHeight = font.size * 1.25
+            if let pw = proposed.width, pw.isFinite, pw <= 0 {
+                // SwiftUI Text reports minimum width 0 so HStack flexibility sorting lets sibling
+                // fixed-width controls claim space first and wraps text into the remaining width.
+                return PikiSize(width: 0, height: lineHeight)
+            }
             let maxW = proposed.width.flatMap { $0.isFinite ? $0 : nil }
             var sz = rasterizer.measureText(
                 content,
@@ -357,7 +368,6 @@ public final class LayoutEngine: @unchecked Sendable {
                 weight: font.weight,
                 maxWidth: maxW
             )
-            let lineHeight = font.size * 1.25
             if let lineLimit, lineLimit > 0 {
                 sz.height = min(sz.height, Double(lineLimit) * lineHeight)
             }
@@ -495,7 +505,8 @@ public final class LayoutEngine: @unchecked Sendable {
             } else if let intrinsic {
                 return intrinsic
             } else if systemName != nil {
-                return PikiSize(width: 22, height: 22)
+                let sym = max(12.0, (node.symbolFontSize ?? 17.0) * 1.294)
+                return PikiSize(width: sym, height: sym)
             } else {
                 let w = finiteW.map { min(120, $0) } ?? 120
                 let h = finiteH.map { min(120, $0) } ?? 120
@@ -665,31 +676,59 @@ public final class LayoutEngine: @unchecked Sendable {
             let hideBack = node.children.first?.wantsHideNavBackButton() == true
             let effectiveCanPop = canPop && !hideBack
             let showBar = !hidesBar && ((title != nil && !(title?.isEmpty ?? true)) || effectiveCanPop || !leadingItems.isEmpty || !trailingItems.isEmpty)
-            let barH = showBar ? Self.navBarHeight : 0
-            if showBar && effectiveCanPop {
-                node.navBackButtonFrame = PikiRect(x: rect.minX + 8, y: rect.minY + 4, width: 72, height: 36)
-            } else {
-                node.navBackButtonFrame = nil
-            }
-            // Lay out toolbar leading, principal (centered), and trailing items
-            var lx = rect.minX + (effectiveCanPop ? 84 : 16)
-            for item in leadingItems {
-                let sz = measure(item, proposed: ProposedViewSize(width: 120, height: 36))
-                layout(item, in: PikiRect(x: lx, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
-                lx += sz.width + 8
-            }
             let principalItems = trailingItems.filter(\.isPrincipalToolbarItem)
             let nonPrincipalTrailing = trailingItems.filter { !$0.isPrincipalToolbarItem }
-            for item in principalItems {
-                let sz = measure(item, proposed: ProposedViewSize(width: max(80, rect.width - 140), height: 36))
-                layout(item, in: PikiRect(x: rect.midX - sz.width / 2, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
-            }
-            var rx = rect.maxX - 16
-            for item in nonPrincipalTrailing.reversed() {
-                let sz = measure(item, proposed: ProposedViewSize(width: 120, height: 36))
-                rx -= sz.width
-                layout(item, in: PikiRect(x: rx, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
-                rx -= 8
+
+            let barH: Double
+            if usesVerticalBar, let full = fullScreenBounds {
+                // Apple iOS 27 iPhone Duo vertical bar: controls stack vertically along the trailing 84pt edge,
+                // while the title stays in a centered top strip (~14pt below window top).
+                let barX = full.maxX - Self.verticalBarWidth
+                let barMidX = barX + Self.verticalBarWidth * 0.5
+                var vy = full.minY + 76.0
+                if showBar && effectiveCanPop {
+                    node.navBackButtonFrame = PikiRect(x: barMidX - 22, y: vy, width: 44, height: 44)
+                    vy += 52
+                } else {
+                    node.navBackButtonFrame = nil
+                }
+                for item in leadingItems + nonPrincipalTrailing {
+                    let sz = measure(item, proposed: ProposedViewSize(width: Self.verticalBarWidth - 16, height: 44))
+                    layout(item, in: PikiRect(x: barMidX - sz.width * 0.5, y: vy, width: sz.width, height: sz.height))
+                    vy += sz.height + 12
+                }
+                for item in principalItems {
+                    let sz = measure(item, proposed: ProposedViewSize(width: max(80, rect.width - 32), height: 44))
+                    layout(item, in: PikiRect(x: rect.midX - sz.width / 2, y: rect.minY + 14 + (44 - sz.height) / 2, width: sz.width, height: sz.height))
+                }
+                let hasTopTitle = showBar && ((title != nil && !(title?.isEmpty ?? true)) || !principalItems.isEmpty)
+                barH = hasTopTitle ? 58.0 : 0
+            } else {
+                barH = showBar ? Self.navBarHeight : 0
+                let controlsH = Self.navBarControlsHeight
+                if showBar && effectiveCanPop {
+                    node.navBackButtonFrame = PikiRect(x: rect.minX + 8, y: rect.minY + (controlsH - 36) / 2, width: 72, height: 36)
+                } else {
+                    node.navBackButtonFrame = nil
+                }
+                // Lay out toolbar leading, principal (centered), and trailing items
+                var lx = rect.minX + (effectiveCanPop ? 84 : 16)
+                for item in leadingItems {
+                    let sz = measure(item, proposed: ProposedViewSize(width: 120, height: controlsH))
+                    layout(item, in: PikiRect(x: lx, y: rect.minY + (controlsH - sz.height) / 2, width: sz.width, height: sz.height))
+                    lx += sz.width + Self.toolbarItemSpacing
+                }
+                for item in principalItems {
+                    let sz = measure(item, proposed: ProposedViewSize(width: max(80, rect.width - 140), height: controlsH))
+                    layout(item, in: PikiRect(x: rect.midX - sz.width / 2, y: rect.minY + (controlsH - sz.height) / 2, width: sz.width, height: sz.height))
+                }
+                var rx = rect.maxX - 16
+                for item in nonPrincipalTrailing.reversed() {
+                    let sz = measure(item, proposed: ProposedViewSize(width: 120, height: controlsH))
+                    rx -= sz.width
+                    layout(item, in: PikiRect(x: rx, y: rect.minY + (controlsH - sz.height) / 2, width: sz.width, height: sz.height))
+                    rx -= Self.toolbarItemSpacing
+                }
             }
 
             let contentRect = PikiRect(
@@ -707,7 +746,8 @@ public final class LayoutEngine: @unchecked Sendable {
         case .tabView(let tabs, let selectedIndex, _):
             let activeTab = tabs.isEmpty ? nil : tabs[min(max(0, selectedIndex), tabs.count - 1)].content
             let hidesBar = node.wantsHideTabBar() || (activeTab?.wantsHideTabBar() ?? false)
-            let barH = (tabs.isEmpty || hidesBar) ? 0 : Self.tabBarHeight
+            let isVerticalTabBar = usesVerticalBar && !tabs.isEmpty && !hidesBar
+            let barH = (tabs.isEmpty || hidesBar || isVerticalTabBar) ? 0 : Self.tabBarHeight
             let contentRect = PikiRect(
                 x: rect.minX,
                 y: rect.minY,
@@ -723,6 +763,20 @@ public final class LayoutEngine: @unchecked Sendable {
 
                 if hidesBar {
                     node.tabItemFrames = []
+                } else if isVerticalTabBar, let full = fullScreenBounds {
+                    let barX = full.maxX - Self.verticalBarWidth
+                    let itemH = 52.0
+                    let itemGap = 6.0
+                    let totalH = Double(tabs.count) * itemH + Double(max(0, tabs.count - 1)) * itemGap
+                    let startY = max(full.minY + 180.0, full.maxY - 28.0 - totalH)
+                    node.tabItemFrames = tabs.indices.map { i in
+                        PikiRect(
+                            x: barX + 10,
+                            y: startY + Double(i) * (itemH + itemGap),
+                            width: Self.verticalBarWidth - 20,
+                            height: itemH
+                        )
+                    }
                 } else {
                     let tabW = rect.width / Double(tabs.count)
                     node.tabItemFrames = tabs.indices.map { i in
@@ -742,7 +796,7 @@ public final class LayoutEngine: @unchecked Sendable {
             let prevFull = fullScreenBounds
             let prevSafe = safeAreaBounds
             let bottomSafe = max(0, (prevFull?.maxY ?? rect.maxY) - (prevSafe?.maxY ?? rect.maxY))
-            let topInset = (prevSafe?.minY ?? 62.0) + 6.0
+            let topInset = max(24.0, (prevSafe?.minY ?? 62.0) + 6.0)
             let maxSheetH = max(0, rect.height - topInset)
             let detents = node.resolvedPresentationDetents()
             let dragInd = node.resolvedPresentationDragIndicator()
@@ -759,7 +813,7 @@ public final class LayoutEngine: @unchecked Sendable {
                 switch chosen {
                 case .height(let h):
                     isPartialDetent = true
-                    targetH = min(maxSheetH, max(80.0, h + 16.0))
+                    targetH = min(maxSheetH, max(80.0, h + 24.0))
                 case .fraction(let f):
                     isPartialDetent = f < 0.92
                     targetH = min(maxSheetH, max(80.0, rect.height * f))
@@ -774,6 +828,16 @@ public final class LayoutEngine: @unchecked Sendable {
             let cardRect: PikiRect
             if isFullScreen {
                 cardRect = rect
+            } else if isRegularHorizontalSizeClass && rect.width >= 660 {
+                // Regular-width (iPhone Duo Inside / iPad) centered modal form sheet
+                let modalW = min(rect.width - 80.0, 560.0)
+                let modalH = min(rect.height - 64.0, isPartialDetent ? targetH : 620.0)
+                cardRect = PikiRect(
+                    x: rect.minX + (rect.width - modalW) * 0.5,
+                    y: rect.minY + (rect.height - modalH) * 0.5,
+                    width: modalW,
+                    height: modalH
+                )
             } else if isPartialDetent {
                 // iOS floats partial-height sheets slightly inset from the screen edges
                 let sideInset = 10.0

@@ -54,13 +54,33 @@ public enum UIInterfaceOrientation: Int, Sendable, Hashable {
 open class UIScreen: NSObject {
     public static let main = UIScreen()
 
-    open var bounds: CGRect = CGRect(x: 0, y: 0, width: 402, height: 874)
-    open var scale: CGFloat = 2.0
+    nonisolated private static let _lock = NSLock()
+    private nonisolated(unsafe) static var _sharedBounds = CGRect(x: 0, y: 0, width: 402, height: 874)
+    private nonisolated(unsafe) static var _sharedScale: CGFloat = 3.0
+
+    public nonisolated static func pikiUpdateMain(width: Double, height: Double, scale: Double) {
+        _lock.lock()
+        _sharedBounds = CGRect(x: 0, y: 0, width: width, height: height)
+        _sharedScale = CGFloat(scale)
+        _lock.unlock()
+    }
+
+    open var bounds: CGRect {
+        get { Self._lock.withLock { Self._sharedBounds } }
+        set { Self._lock.withLock { Self._sharedBounds = newValue } }
+    }
+    open var scale: CGFloat {
+        get { Self._lock.withLock { Self._sharedScale } }
+        set { Self._lock.withLock { Self._sharedScale = newValue } }
+    }
     open var nativeScale: CGFloat { scale }
     open var nativeBounds: CGRect {
         CGRect(x: 0, y: 0, width: bounds.width * scale, height: bounds.height * scale)
     }
-    open var traitCollection: UITraitCollection = .current
+    open var traitCollection: UITraitCollection {
+        get { UITraitCollection.current }
+        set { UITraitCollection.current = newValue }
+    }
 
     public override init() {
         super.init()
