@@ -310,4 +310,118 @@ final class PikiLayoutTests: XCTestCase {
         XCTAssertNil(findById("too-wide", in: tree))
         XCTAssertNotNil(findById("fits-well", in: tree))
     }
+
+    func testLazyVGridPlacesMultiColumnItems() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 210, height: 400),
+            includeDeviceChrome: false
+        ) {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                spacing: 12
+            ) {
+                Color.red.frame(height: 50).accessibilityIdentifier("c0")
+                Color.green.frame(height: 50).accessibilityIdentifier("c1")
+                Color.blue.frame(height: 50).accessibilityIdentifier("c2")
+            }
+            .frame(width: 210, height: 400, alignment: .top)
+        }
+
+        let tree = host.describe()
+        assertRect(findById("c0", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 100, height: 50))
+        assertRect(findById("c1", in: tree)?.frame, expected: PikiRect(x: 110, y: 0, width: 100, height: 50))
+        assertRect(findById("c2", in: tree)?.frame, expected: PikiRect(x: 0, y: 62, width: 100, height: 50))
+    }
+
+    func testAspectRatioComputesHeightFromWidth() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 600),
+            includeDeviceChrome: false
+        ) {
+            Color.clear
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .accessibilityIdentifier("card")
+                .frame(width: 300, height: 600, alignment: .top)
+        }
+
+        let tree = host.describe()
+        assertRect(findById("card", in: tree)?.frame, expected: PikiRect(x: 0, y: 0, width: 300, height: 400))
+    }
+
+    func testFixedSizePreventsDividerFromStretchingVertically() {
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 400),
+            includeDeviceChrome: false
+        ) {
+            HStack(spacing: 8) {
+                Color.red.frame(width: 40, height: 30)
+                Divider().accessibilityIdentifier("sep")
+                Color.blue.frame(width: 40, height: 30)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 300, height: 400, alignment: .top)
+        }
+
+        let tree = host.describe()
+        let sepFrame = findById("sep", in: tree)?.frame
+        XCTAssertNotNil(sepFrame)
+        XCTAssertLessThanOrEqual(sepFrame?.height ?? 999, 32.0)
+    }
+
+    func testCustomSwiftUILayoutRunsSizeThatFitsAndPlaceSubviews() {
+        struct SplitRowLayout: Layout {
+            func sizeThatFits(proposal: PikiSwiftUI.ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+                CGSize(width: proposal.width ?? 200, height: 44)
+            }
+            func placeSubviews(in bounds: CGRect, proposal: PikiSwiftUI.ProposedViewSize, subviews: Subviews, cache: inout ()) {
+                guard subviews.count == 2 else { return }
+                subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+                subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+            }
+        }
+
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 300, height: 200),
+            includeDeviceChrome: false
+        ) {
+            SplitRowLayout {
+                Color.red.frame(width: 80, height: 20).accessibilityIdentifier("left")
+                Color.green.frame(width: 50, height: 30).accessibilityIdentifier("right")
+            }
+            .frame(width: 300, height: 200, alignment: .top)
+        }
+
+        let tree = host.describe()
+        assertRect(findById("left", in: tree)?.frame, expected: PikiRect(x: 0, y: 12, width: 80, height: 20))
+        assertRect(findById("right", in: tree)?.frame, expected: PikiRect(x: 250, y: 7, width: 50, height: 30))
+    }
+
+    func testPreferenceKeyBubblesToOnPreferenceChange() {
+        struct FlagKey: PreferenceKey {
+            static let defaultValue = false
+            static func reduce(value: inout Bool, nextValue: () -> Bool) {
+                value = value || nextValue()
+            }
+        }
+        struct HostView: View {
+            @State private var received = false
+            var body: some View {
+                VStack {
+                    Text(received ? "FLAG_ON" : "FLAG_OFF").accessibilityIdentifier("status")
+                    Color.clear.preference(key: FlagKey.self, value: true)
+                }
+                .onPreferenceChange(FlagKey.self) { received = $0 }
+            }
+        }
+
+        let host = pikiMakeViewHost(
+            device: makeTestDevice(width: 200, height: 200),
+            includeDeviceChrome: false
+        ) {
+            HostView()
+        }
+        _ = host.describe()
+        let second = host.describe()
+        XCTAssertEqual(findById("status", in: second)?.label, "FLAG_ON")
+    }
 }

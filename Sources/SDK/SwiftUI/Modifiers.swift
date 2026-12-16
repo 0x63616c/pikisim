@@ -152,8 +152,19 @@ public extension View {
         }
     }
 
-    func fixedSize() -> some View { self }
-    func fixedSize(horizontal: Bool, vertical: Bool) -> some View { self }
+    func fixedSize() -> some View {
+        fixedSize(horizontal: true, vertical: true)
+    }
+
+    func fixedSize(horizontal: Bool, vertical: Bool) -> some View {
+        _PikiModifierView(content: self) { _, path, renderChild in
+            RenderNode(
+                path: path,
+                kind: .fixedSize(horizontal: horizontal, vertical: vertical),
+                children: [renderChild()]
+            )
+        }
+    }
     func layoutPriority(_ value: Double) -> some View { self }
     func offset(x: CGFloat = 0, y: CGFloat = 0) -> some View { self }
     func offset(_ offset: CGSize) -> some View { self }

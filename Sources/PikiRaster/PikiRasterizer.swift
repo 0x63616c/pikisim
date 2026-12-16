@@ -1586,9 +1586,15 @@ private struct RasterCanvas {
               <line x1="4" y1="17" x2="20" y2="17"/><circle cx="10" cy="17" r="2" fill="#000"/>
             </svg>
             """
-        case "heart", "heart.fill":
+        case "heart":
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20 C12 20 4 14.8 4 9.2 C4 6.5 6.1 4.5 8.5 4.5 C10.1 4.5 11.4 5.4 12 6.6 C12.6 5.4 13.9 4.5 15.5 4.5 C17.9 4.5 20 6.5 20 9.2 C20 14.8 12 20 12 20 Z"/>
+            </svg>
+            """
+        case "heart.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000">
               <path d="M12 20 C12 20 4 14.8 4 9.2 C4 6.5 6.1 4.5 8.5 4.5 C10.1 4.5 11.4 5.4 12 6.6 C12.6 5.4 13.9 4.5 15.5 4.5 C17.9 4.5 20 6.5 20 9.2 C20 14.8 12 20 12 20 Z"/>
             </svg>
             """
@@ -1604,10 +1610,29 @@ private struct RasterCanvas {
               <path d="M12 3 L13.8 9.2 L20 11 L13.8 12.8 L12 19 L10.2 12.8 L4 11 L10.2 9.2 Z"/>
             </svg>
             """
-        case "star", "star.fill":
+        case "star":
             return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="12 3.5 14.6 9 20.5 9.7 16.1 13.8 17.3 19.7 12 16.8 6.7 19.7 7.9 13.8 3.5 9.7 9.4 9"/>
+            </svg>
+            """
+        case "star.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000">
+              <polygon points="12 3.5 14.6 9 20.5 9.7 16.1 13.8 17.3 19.7 12 16.8 6.7 19.7 7.9 13.8 3.5 9.7 9.4 9"/>
+            </svg>
+            """
+        case "line.3.horizontal":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round">
+              <line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>
+            </svg>
+            """
+        case "square.on.square", "square.fill.on.square.fill", "rectangle.on.rectangle", "square.stack", "square.stack.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="11.5" height="11.5" rx="2"/>
+              <path d="M9.5 19.5 H17.5 C18.6 19.5 19.5 18.6 19.5 17.5 V9.5"/>
             </svg>
             """
         case "square.grid.2x2", "square.grid.2x2.fill":

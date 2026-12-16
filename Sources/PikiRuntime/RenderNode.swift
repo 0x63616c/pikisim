@@ -204,6 +204,7 @@ public enum RenderNodeKind {
         lengthTransform: ((Double, PikiAxisSet) -> Double)?
     )
     case aspectRatio(ratio: Double?, contentMode: String)
+    case fixedSize(horizontal: Bool, vertical: Bool)
     case customLayout(
         measure: (
             _ proposal: PikiCustomLayoutProposal,

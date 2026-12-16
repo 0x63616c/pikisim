@@ -247,6 +247,13 @@ public final class LayoutEngine: @unchecked Sendable {
             }
             return PikiSize(width: max(0, targetW), height: max(0, targetH))
 
+        case .fixedSize(let horizontal, let vertical):
+            let childProp = ProposedViewSize(
+                width: horizontal ? nil : proposed.width,
+                height: vertical ? nil : proposed.height
+            )
+            return measureSingleOrVStack(node.children, proposed: childProp)
+
         case .customLayout(let measureFn, _):
             let children = node.children
             let prop = PikiCustomLayoutProposal(
@@ -746,6 +753,9 @@ public final class LayoutEngine: @unchecked Sendable {
             layoutSingleOrVStack(node.children, in: childRect)
 
         case .aspectRatio:
+            layoutSingleOrVStack(node.children, in: rect)
+
+        case .fixedSize:
             layoutSingleOrVStack(node.children, in: rect)
 
         case .customLayout(_, let placeFn):
