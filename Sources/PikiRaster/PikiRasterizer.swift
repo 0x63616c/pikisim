@@ -1,6 +1,9 @@
 import CPikiRaster
 import Foundation
 import PikiProtocol
+#if canImport(AppKit)
+import AppKit
+#endif
 
 /// High-quality software 2D rasterizer that renders a `DisplayList` into an RGBA8888 buffer or Retina PNG.
 public struct PikiRasterizer: Sendable {
@@ -1077,6 +1080,24 @@ private struct RasterCanvas {
 
         let srcW = Int(imgW)
         let srcH = Int(imgH)
+        drawRGBAImage(
+            imgPtr: imgPtr,
+            srcW: srcW,
+            srcH: srcH,
+            rect: rect,
+            contentMode: contentMode,
+            tintColor: tintColor
+        )
+    }
+
+    private mutating func drawRGBAImage(
+        imgPtr: UnsafePointer<UInt8>,
+        srcW: Int,
+        srcH: Int,
+        rect: PikiRect,
+        contentMode: String,
+        tintColor: PikiColor?
+    ) {
         let dstX = Float(rect.x * scale)
         let dstY = Float(rect.y * scale)
         let dstW = Float(rect.width * scale)
@@ -1347,6 +1368,25 @@ private struct RasterCanvas {
         let stripped = symbolName.hasPrefix("sf:") ? String(symbolName.dropFirst(3)) : symbolName
         let lower = stripped.lowercased()
         let color = tintColor ?? PikiColor(r: 0.55, g: 0.55, b: 0.6, a: 1.0)
+
+        #if canImport(AppKit)
+        let pointSize = max(10.0, min(rect.width, rect.height) * 0.86)
+        if let native = NativeSFSymbolCache.shared.render(symbolName: stripped, pointSize: pointSize, scale: scale) {
+            native.rgba.withUnsafeBufferPointer { buf in
+                if let ptr = buf.baseAddress {
+                    drawRGBAImage(
+                        imgPtr: ptr,
+                        srcW: native.width,
+                        srcH: native.height,
+                        rect: rect,
+                        contentMode: "aspectFit",
+                        tintColor: color
+                    )
+                }
+            }
+            return
+        }
+        #endif
 
         if let svg = Self.builtInSFSymbolSVG(for: lower) {
             let asset = LoadedSVGAsset(data: Data(svg.utf8), renderingIntent: .template)
@@ -1660,12 +1700,23 @@ private struct RasterCanvas {
               <line x1="20" y1="12" x2="20" y2="14.5"/>
             </svg>
             """
-        case "trash", "trash.fill":
+        case "trash":
             return """
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="4" y1="6.5" x2="20" y2="6.5"/>
-              <path d="M9 6.5 V4.5 H15 V6.5"/>
-              <path d="M6.5 6.5 L7.5 19.5 H16.5 L17.5 6.5"/>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3.5" y1="6.2" x2="20.5" y2="6.2"/>
+              <path d="M8.8 6.2 V4.2 C8.8 3.5 9.3 3 10 3 H14 C14.7 3 15.2 3.5 15.2 4.2 V6.2"/>
+              <path d="M5.6 6.2 L6.7 19.6 C6.8 20.5 7.5 21.2 8.4 21.2 H15.6 C16.5 21.2 17.2 20.5 17.3 19.6 L18.4 6.2"/>
+              <line x1="9.6" y1="9.6" x2="10.0" y2="17.8"/>
+              <line x1="12.0" y1="9.6" x2="12.0" y2="17.8"/>
+              <line x1="14.4" y1="9.6" x2="14.0" y2="17.8"/>
+            </svg>
+            """
+        case "trash.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+              <path d="M3.5 6.2 H20.5" stroke="#000" stroke-width="1.7" stroke-linecap="round"/>
+              <path d="M8.8 6.2 V4.2 C8.8 3.5 9.3 3 10 3 H14 C14.7 3 15.2 3.5 15.2 4.2 V6.2" fill="none" stroke="#000" stroke-width="1.7"/>
+              <path d="M5.6 7.4 L6.7 19.6 C6.8 20.5 7.5 21.2 8.4 21.2 H15.6 C16.5 21.2 17.2 20.5 17.3 19.6 L18.4 7.4 Z" fill="#000"/>
             </svg>
             """
         case "pencil", "square.and.pencil":
@@ -1968,3 +2019,74 @@ private final class AssetResourceCache: @unchecked Sendable {
         return resolved
     }
 }
+
+#if canImport(AppKit)
+private final class NativeSFSymbolCache: @unchecked Sendable {
+    static let shared = NativeSFSymbolCache()
+
+    struct CachedGlyph {
+        let width: Int
+        let height: Int
+        let rgba: [UInt8]
+    }
+
+    private let lock = NSLock()
+    private var cache: [String: CachedGlyph?] = [:]
+
+    func render(symbolName: String, pointSize: Double, scale: Double) -> CachedGlyph? {
+        guard !symbolName.isEmpty else { return nil }
+        let bucketPt = max(10.0, min(96.0, (pointSize / 2.0).rounded() * 2.0))
+        let bucketScale = max(2.0, min(3.0, scale.rounded()))
+        let key = "\(symbolName)|\(Int(bucketPt))|\(Int(bucketScale))"
+
+        lock.lock()
+        if let existing = cache[key] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
+        let rendered: CachedGlyph? = {
+            let cfg = NSImage.SymbolConfiguration(pointSize: CGFloat(bucketPt), weight: .regular)
+            guard let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else {
+                return nil
+            }
+            let img = base.withSymbolConfiguration(cfg) ?? base
+            let sz = img.size
+            guard sz.width > 0.5, sz.height > 0.5 else { return nil }
+
+            let pxW = max(1, Int(ceil(Double(sz.width) * bucketScale)))
+            let pxH = max(1, Int(ceil(Double(sz.height) * bucketScale)))
+            var proposed = CGRect(origin: .zero, size: CGSize(width: pxW, height: pxH))
+            guard let cg = img.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else {
+                return nil
+            }
+
+            let outW = cg.width
+            let outH = cg.height
+            guard outW > 0, outH > 0 else { return nil }
+
+            var rgba = [UInt8](repeating: 0, count: outW * outH * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: &rgba,
+                width: outW,
+                height: outH,
+                bitsPerComponent: 8,
+                bytesPerRow: outW * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return nil
+            }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+            return CachedGlyph(width: outW, height: outH, rgba: rgba)
+        }()
+
+        lock.lock()
+        cache[key] = rendered
+        lock.unlock()
+        return rendered
+    }
+}
+#endif
