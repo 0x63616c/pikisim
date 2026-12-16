@@ -1811,21 +1811,22 @@ public final class ViewHost: @unchecked Sendable {
 
         case .sheet(let isFullScreen, _):
             let card = node.sheetCardFrame ?? node.frame
+            let isFloatingPartial = !isFullScreen && card.minX > node.frame.minX + 1.0
             if !isFullScreen {
                 commands.append(.fillRect(
                     rect: node.frame,
-                    color: PikiColor(r: 0, g: 0, b: 0, a: 0.35),
+                    color: PikiColor(r: 0, g: 0, b: 0, a: 0.48),
                     cornerRadius: 0
                 ))
             }
             let sheetBg: PikiColor = node.resolvedPresentationBackground()
                 ?? (colorScheme == .dark ? .secondaryBackgroundDark : .systemBackgroundLight)
-            let sheetRadius = isFullScreen ? 0.0 : 20.0
+            let sheetRadius = isFullScreen ? 0.0 : (isFloatingPartial ? 34.0 : 28.0)
             if !isFullScreen {
                 commands.append(.shadow(
                     rect: card,
-                    color: PikiColor(r: 0, g: 0, b: 0, a: 0.2),
-                    radius: 16,
+                    color: PikiColor(r: 0, g: 0, b: 0, a: 0.25),
+                    radius: 18,
                     x: 0,
                     y: -4,
                     cornerRadius: sheetRadius
@@ -1841,9 +1842,9 @@ public final class ViewHost: @unchecked Sendable {
             if showGrabber {
                 // iOS grabber pill
                 commands.append(.fillRect(
-                    rect: PikiRect(x: card.midX - 18, y: card.minY + 6, width: 36, height: 5),
-                    color: PikiColor(r: 0.55, g: 0.55, b: 0.58, a: 0.48),
-                    cornerRadius: 2.5
+                    rect: PikiRect(x: card.midX - 18, y: card.minY + 5, width: 36, height: 4.5),
+                    color: PikiColor(r: 0.55, g: 0.55, b: 0.58, a: 0.5),
+                    cornerRadius: 2.25
                 ))
             }
             commands.append(.popClip)

@@ -742,35 +742,50 @@ public final class LayoutEngine: @unchecked Sendable {
             let prevFull = fullScreenBounds
             let prevSafe = safeAreaBounds
             let bottomSafe = max(0, (prevFull?.maxY ?? rect.maxY) - (prevSafe?.maxY ?? rect.maxY))
-            let topInset = (prevSafe?.minY ?? 62.0) + 10.0
+            let topInset = (prevSafe?.minY ?? 62.0) + 6.0
             let maxSheetH = max(0, rect.height - topInset)
             let detents = node.resolvedPresentationDetents()
             let dragInd = node.resolvedPresentationDragIndicator()
-            let showGrabber = !isFullScreen && (dragInd == .visible || (dragInd == nil && (detents?.count ?? 0) > 1))
-            let grabberTop = showGrabber ? 14.0 : 0.0
+            let hasNavStack = node.containsNavigationStack()
+
+            var isPartialDetent = false
+            var targetH = maxSheetH
+            if !isFullScreen, let detents, !detents.isEmpty {
+                let chosen: PikiPresentationDetent =
+                    detents.first(where: { if case .height = $0 { return true }; return false })
+                    ?? detents.first(where: { if case .fraction = $0 { return true }; return false })
+                    ?? detents.first(where: { if case .medium = $0 { return true }; return false })
+                    ?? detents[0]
+                switch chosen {
+                case .height(let h):
+                    isPartialDetent = true
+                    targetH = min(maxSheetH, max(80.0, h + 16.0))
+                case .fraction(let f):
+                    isPartialDetent = f < 0.92
+                    targetH = min(maxSheetH, max(80.0, rect.height * f))
+                case .medium:
+                    isPartialDetent = true
+                    targetH = min(maxSheetH, rect.height * 0.5)
+                case .large:
+                    targetH = maxSheetH
+                }
+            }
 
             let cardRect: PikiRect
             if isFullScreen {
                 cardRect = rect
+            } else if isPartialDetent {
+                // iOS floats partial-height sheets slightly inset from the screen edges
+                let sideInset = 10.0
+                let bottomFloat = 10.0
+                let w = max(0, rect.width - sideInset * 2)
+                cardRect = PikiRect(
+                    x: rect.minX + sideInset,
+                    y: rect.maxY - bottomFloat - targetH,
+                    width: w,
+                    height: targetH
+                )
             } else {
-                var targetH = maxSheetH
-                if let detents, !detents.isEmpty {
-                    let chosen: PikiPresentationDetent =
-                        detents.first(where: { if case .height = $0 { return true }; return false })
-                        ?? detents.first(where: { if case .fraction = $0 { return true }; return false })
-                        ?? detents.first(where: { if case .medium = $0 { return true }; return false })
-                        ?? detents[0]
-                    switch chosen {
-                    case .height(let h):
-                        targetH = min(maxSheetH, max(80.0, h + bottomSafe + grabberTop))
-                    case .fraction(let f):
-                        targetH = min(maxSheetH, max(80.0, rect.height * f))
-                    case .medium:
-                        targetH = min(maxSheetH, rect.height * 0.5)
-                    case .large:
-                        targetH = maxSheetH
-                    }
-                }
                 cardRect = PikiRect(
                     x: rect.minX,
                     y: rect.maxY - targetH,
@@ -779,11 +794,26 @@ public final class LayoutEngine: @unchecked Sendable {
                 )
             }
             node.sheetCardFrame = cardRect
+
+            // Modal NavigationStack sheets get iOS's 14pt top breathing room inside the rounded card;
+            // fitted/partial sheets already include top padding in their own content below the grabber.
+            let showGrabber = !isFullScreen && (dragInd == .visible || (dragInd == nil && (detents?.count ?? 0) > 1))
+            let contentTopInset: Double
+            if isFullScreen {
+                contentTopInset = 0
+            } else if hasNavStack {
+                contentTopInset = 14.0
+            } else if showGrabber && !isPartialDetent {
+                contentTopInset = 12.0
+            } else {
+                contentTopInset = 0
+            }
+            let contentBottomInset = (isFullScreen || isPartialDetent) ? 0.0 : bottomSafe
             let contentSafeRect = PikiRect(
                 x: cardRect.minX,
-                y: cardRect.minY + grabberTop,
+                y: cardRect.minY + contentTopInset,
                 width: cardRect.width,
-                height: max(0, cardRect.height - grabberTop - (isFullScreen ? 0 : bottomSafe))
+                height: max(0, cardRect.height - contentTopInset - contentBottomInset)
             )
             fullScreenBounds = cardRect
             safeAreaBounds = contentSafeRect
