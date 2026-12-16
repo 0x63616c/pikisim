@@ -352,6 +352,7 @@ public final class RenderNode: @unchecked Sendable {
     public var tabItemSystemImage: String?
     public var tabItemImageName: String?
     public var tabItemImageBase64PNG: String?
+    public var viewTypeName: String?
 
     // Layout pass outputs
     public var frame: PikiRect = .zero
@@ -538,6 +539,22 @@ public final class RenderNode: @unchecked Sendable {
         }
         for child in children {
             if let found = child.extractImageInfo() {
+                return found
+            }
+        }
+        return nil
+    }
+
+    /// Extracts human-readable label text from descendant `.text` nodes OR `accessibilityLabel` metadata (e.g. icon-only toolbar labels).
+    public func extractAccessibleLabel() -> String? {
+        if let lbl = accessibilityLabel, !lbl.isEmpty {
+            return lbl
+        }
+        if let txt = extractText(), !txt.isEmpty {
+            return txt
+        }
+        for child in children {
+            if let found = child.extractAccessibleLabel() {
                 return found
             }
         }

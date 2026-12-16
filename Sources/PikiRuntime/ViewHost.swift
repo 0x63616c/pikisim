@@ -1486,7 +1486,7 @@ public final class ViewHost: @unchecked Sendable {
                 label = label ?? content
             case .button(let labelText, _, _, _, _, _):
                 role = .button
-                label = label ?? labelText ?? node.extractText()
+                label = label ?? labelText ?? node.extractAccessibleLabel()
                 isInteractive = !node.isDisabled
                 // Avoid duplicating plain text child inside a simple string button
                 if labelText != nil {
@@ -1532,6 +1532,7 @@ public final class ViewHost: @unchecked Sendable {
                 value: value,
                 placeholder: placeholder,
                 identifier: node.accessibilityIdentifier,
+                viewName: node.viewTypeName,
                 frame: node.frame,
                 isInteractive: isInteractive,
                 isEnabled: !node.isDisabled,
@@ -1866,11 +1867,11 @@ public final class ViewHost: @unchecked Sendable {
             let dragInd = node.resolvedPresentationDragIndicator()
             let showGrabber = !isFullScreen && (dragInd == .visible || (dragInd == nil && (node.resolvedPresentationDetents()?.count ?? 0) > 1))
             if showGrabber {
-                // iOS grabber pill
+                // iOS 26/27 sheet grabber pill (58x4pt centered 5.7pt below sheet top)
                 commands.append(.fillRect(
-                    rect: PikiRect(x: card.midX - 18, y: card.minY + 5, width: 36, height: 4.5),
+                    rect: PikiRect(x: card.midX - 29.0, y: card.minY + 5.7, width: 58.0, height: 4.0),
                     color: PikiColor(r: 0.55, g: 0.55, b: 0.58, a: 0.5),
-                    cornerRadius: 2.25
+                    cornerRadius: 2.0
                 ))
             }
             commands.append(.popClip)
@@ -2215,7 +2216,7 @@ public final class ViewHost: @unchecked Sendable {
             }
             commands.append(.image(
                 rect: PikiRect(x: clusterX + 18.0, y: rowBottomY - 10.0, width: 13.5, height: 10.0),
-                assetName: "sf:wifi",
+                assetName: "piki:statusbar-wifi",
                 base64PNG: nil,
                 contentMode: "aspectFit",
                 tintColor: fg
@@ -2303,7 +2304,7 @@ public final class ViewHost: @unchecked Sendable {
                 }
                 commands.append(.image(
                     rect: PikiRect(x: wifiX, y: iconBottomY - wifiH + 0.33, width: wifiW, height: wifiH),
-                    assetName: "sf:wifi",
+                    assetName: "piki:statusbar-wifi",
                     base64PNG: nil,
                     contentMode: "aspectFit",
                     tintColor: fg
@@ -2336,7 +2337,7 @@ public final class ViewHost: @unchecked Sendable {
                 ))
                 commands.append(.image(
                     rect: PikiRect(x: 70.0, y: 4.0, width: 15.5, height: 11.0),
-                    assetName: "sf:wifi",
+                    assetName: "piki:statusbar-wifi",
                     base64PNG: nil,
                     contentMode: "aspectFit",
                     tintColor: fg
@@ -2412,7 +2413,7 @@ public final class ViewHost: @unchecked Sendable {
                 }
                 commands.append(.image(
                     rect: PikiRect(x: wifiX, y: iconBottomY - wifiH, width: wifiW, height: wifiH),
-                    assetName: "sf:wifi",
+                    assetName: "piki:statusbar-wifi",
                     base64PNG: nil,
                     contentMode: "aspectFit",
                     tintColor: fg

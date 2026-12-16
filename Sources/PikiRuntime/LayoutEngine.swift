@@ -808,6 +808,10 @@ public final class LayoutEngine: @unchecked Sendable {
 
             var isPartialDetent = false
             var targetH = maxSheetH
+            let isRegularSheet = isRegularHorizontalSizeClass && rect.width >= 660
+            let floatingSideInset = 8.0
+            let floatingBottomInset = 8.0
+            let floatingScale = isRegularSheet ? 1.0 : max(0.85, (rect.width - floatingSideInset * 2) / max(1.0, rect.width))
             if !isFullScreen, let detents, !detents.isEmpty {
                 let chosen: PikiPresentationDetent =
                     detents.first(where: { if case .height = $0 { return true }; return false })
@@ -817,7 +821,7 @@ public final class LayoutEngine: @unchecked Sendable {
                 switch chosen {
                 case .height(let h):
                     isPartialDetent = true
-                    targetH = min(maxSheetH, max(80.0, h + 24.0))
+                    targetH = min(maxSheetH, max(80.0, (h + 34.0) * floatingScale))
                 case .fraction(let f):
                     isPartialDetent = f < 0.92
                     targetH = min(maxSheetH, max(80.0, rect.height * f))
@@ -830,9 +834,10 @@ public final class LayoutEngine: @unchecked Sendable {
             }
 
             let cardRect: PikiRect
+            var useFloatingScale = false
             if isFullScreen {
                 cardRect = rect
-            } else if isRegularHorizontalSizeClass && rect.width >= 660 {
+            } else if isRegularSheet {
                 // Regular-width (iPhone Duo Inside / iPad) centered modal form sheet
                 let modalW = min(rect.width - 80.0, 560.0)
                 let modalH = min(rect.height - 64.0, isPartialDetent ? targetH : 620.0)
@@ -843,13 +848,12 @@ public final class LayoutEngine: @unchecked Sendable {
                     height: modalH
                 )
             } else if isPartialDetent {
-                // iOS floats partial-height sheets slightly inset from the screen edges
-                let sideInset = 10.0
-                let bottomFloat = 10.0
-                let w = max(0, rect.width - sideInset * 2)
+                // iOS 26/27 floats partial-height sheets inset 8pt from edges and scales the card container proportionally
+                useFloatingScale = true
+                let w = max(0, rect.width - floatingSideInset * 2)
                 cardRect = PikiRect(
-                    x: rect.minX + sideInset,
-                    y: rect.maxY - bottomFloat - targetH,
+                    x: rect.minX + floatingSideInset,
+                    y: rect.maxY - floatingBottomInset - targetH,
                     width: w,
                     height: targetH
                 )
@@ -886,9 +890,22 @@ public final class LayoutEngine: @unchecked Sendable {
             fullScreenBounds = cardRect
             safeAreaBounds = contentSafeRect
             if let child = node.children.first {
-                let sz = measure(child, proposed: ProposedViewSize(width: contentSafeRect.width, height: contentSafeRect.height))
-                let placed = alignedRect(size: sz, in: contentSafeRect, alignment: .top)
-                layout(child, in: placed)
+                if useFloatingScale && floatingScale < 0.999 {
+                    let layoutRect = PikiRect(
+                        x: contentSafeRect.minX,
+                        y: contentSafeRect.minY,
+                        width: rect.width,
+                        height: contentSafeRect.height / floatingScale
+                    )
+                    let sz = measure(child, proposed: ProposedViewSize(width: layoutRect.width, height: layoutRect.height))
+                    let placed = alignedRect(size: sz, in: layoutRect, alignment: .top)
+                    layout(child, in: placed)
+                    scaleSubtreeFrames(child, originX: contentSafeRect.minX, originY: contentSafeRect.minY, scale: floatingScale)
+                } else {
+                    let sz = measure(child, proposed: ProposedViewSize(width: contentSafeRect.width, height: contentSafeRect.height))
+                    let placed = alignedRect(size: sz, in: contentSafeRect, alignment: .top)
+                    layout(child, in: placed)
+                }
             }
             fullScreenBounds = prevFull
             safeAreaBounds = prevSafe
@@ -1573,6 +1590,33 @@ public final class LayoutEngine: @unchecked Sendable {
             }
         }
         return false
+    }
+
+    private func scaleSubtreeFrames(_ node: RenderNode, originX: Double, originY: Double, scale: Double) {
+        let f = node.frame
+        node.frame = PikiRect(
+            x: originX + (f.x - originX) * scale,
+            y: originY + (f.y - originY) * scale,
+            width: f.width * scale,
+            height: f.height * scale
+        )
+        if let cr = node.cornerRadius {
+            node.cornerRadius = cr * scale
+        }
+        if case .text(let value, let font, let color, let alignment, let lineLimit) = node.kind {
+            var scaledFont = font
+            scaledFont.size = font.size * scale
+            node.kind = .text(content: value, font: scaledFont, color: color, alignment: alignment, lineLimit: lineLimit)
+        }
+        for child in node.children {
+            scaleSubtreeFrames(child, originX: originX, originY: originY, scale: scale)
+        }
+        for t in node.toolbarLeading {
+            scaleSubtreeFrames(t, originX: originX, originY: originY, scale: scale)
+        }
+        for t in node.toolbarTrailing {
+            scaleSubtreeFrames(t, originX: originX, originY: originY, scale: scale)
+        }
     }
 
     public func buttonPadding(for style: PikiButtonStyleKind) -> PikiEdgeInsets {

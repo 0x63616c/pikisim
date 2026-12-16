@@ -1018,9 +1018,9 @@ private struct RasterCanvas {
     ) {
         guard currentOpacity > 0.0005, rect.width > 0, rect.height > 0 else { return }
 
-        // 0. SF Symbols ("sf:...") render directly via vector symbol paths without scanning asset catalogs
+        // 0. SF Symbols ("sf:...") and calibrated Piki chrome icons ("piki:...") render directly without scanning asset catalogs
         if (base64PNG == nil || base64PNG?.isEmpty == true),
-           let assetName, assetName.hasPrefix("sf:") {
+           let assetName, assetName.hasPrefix("sf:") || assetName.hasPrefix("piki:") {
             drawSymbolFallback(rect: rect, symbolName: assetName, tintColor: tintColor)
             return
         }
@@ -1367,9 +1367,17 @@ private struct RasterCanvas {
     }
 
     private mutating func drawSymbolFallback(rect: PikiRect, symbolName: String, tintColor: PikiColor?) {
+        let color = tintColor ?? PikiColor(r: 0.55, g: 0.55, b: 0.6, a: 1.0)
+
+        // Calibrated status-bar Wi-Fi icon bypasses SF Symbol optical padding so it matches iOS status bar pixels exactly.
+        if symbolName == "piki:statusbar-wifi", let svg = Self.builtInSFSymbolSVG(for: "wifi") {
+            let asset = LoadedSVGAsset(data: Data(svg.utf8), renderingIntent: .template)
+            drawSVGImage(svgAsset: asset, rect: rect, contentMode: "aspectFit", tintColor: color)
+            return
+        }
+
         let stripped = symbolName.hasPrefix("sf:") ? String(symbolName.dropFirst(3)) : symbolName
         let lower = stripped.lowercased()
-        let color = tintColor ?? PikiColor(r: 0.55, g: 0.55, b: 0.6, a: 1.0)
 
         let pointSize = max(10.0, min(rect.width, rect.height) * 0.86)
         if let native = NativeSFSymbolCache.shared.render(symbolName: stripped, pointSize: pointSize, scale: scale) {

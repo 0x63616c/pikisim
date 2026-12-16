@@ -86,6 +86,7 @@
     inspectorTab: ['tree', 'device', 'logs', 'network'].includes(paramTab) ? paramTab : 'tree',
     deviceDropdownOpen: false,
     treeFilter: '',
+    treeViewMode: 'clean', // 'clean' | 'interactive' | 'raw'
     selectedNodeRef: null,
     hoveredNode: null, // { simId, node }
     simStates: new Map(), // simId -> ViewerSimState
@@ -983,6 +984,42 @@
     return out;
   }
 
+  function isMeaningfulTreeNode(node) {
+    if (!node) return false;
+    const role = node.role || '';
+    if (node.isInteractive) return true;
+    if (node.viewName) return true;
+    if (node.identifier) return true;
+    if (role === 'app' || role === 'tabView' || role === 'navigationStack' || role === 'sheet' || role === 'alert' || role === 'scrollView' || role === 'list') {
+      return true;
+    }
+    if (role === 'button' || role === 'textField' || role === 'secureField' || role === 'toggle') {
+      return true;
+    }
+    if ((role === 'text' || role === 'image') && (node.label || node.value || node.placeholder)) {
+      return true;
+    }
+    if (node.label || node.value || node.placeholder) return true;
+    return false;
+  }
+
+  function flattenCleanTree(node, depth = 0, out = []) {
+    if (!node) return out;
+    const keep = isMeaningfulTreeNode(node);
+    const nextDepth = keep ? depth + 1 : depth;
+    if (keep) {
+      out.push({ node, depth });
+    }
+    // In Clean mode, don't expand decorative/duplicate children inside an already-labeled button
+    const skipChildren = keep && node.role === 'button' && Boolean(node.label || node.identifier);
+    if (!skipChildren) {
+      for (const child of (node.children || [])) {
+        flattenCleanTree(child, nextDepth, out);
+      }
+    }
+    return out;
+  }
+
   function renderTreeTab(simId, snap, animateClass) {
     const activeId = document.activeElement?.id;
     const activeSelStart = document.activeElement?.selectionStart;
@@ -991,17 +1028,23 @@
 
     const root = snap.tree?.root;
     const allNodes = root ? flattenTree(root) : [];
+    const baseNodes = state.treeViewMode === 'raw'
+      ? allNodes
+      : (state.treeViewMode === 'interactive'
+          ? allNodes.filter(({ node }) => node.isInteractive).map(({ node }) => ({ node, depth: 0 }))
+          : (root ? flattenCleanTree(root) : []));
     const q = state.treeFilter.trim().toLowerCase();
     const filtered = q
       ? allNodes.filter(({ node }) =>
           (node.ref || '').toLowerCase().includes(q) ||
           (node.role || '').toLowerCase().includes(q) ||
+          (node.viewName || '').toLowerCase().includes(q) ||
           (node.label || '').toLowerCase().includes(q) ||
           (node.value || '').toLowerCase().includes(q) ||
           (node.placeholder || '').toLowerCase().includes(q) ||
           (node.identifier || '').toLowerCase().includes(q)
         )
-      : allNodes;
+      : baseNodes;
 
     const selectedItem = allNodes.find(x => x.node.ref === state.selectedNodeRef)?.node || null;
 
@@ -1015,10 +1058,12 @@
             <div class="node-detail-title">
               <span class="mono" style="font-weight:600;">${escapeHtml(selectedItem.ref)}</span>
               <span class="role-badge role-${escapeHtml(selectedItem.role)}">${escapeHtml(selectedItem.role)}</span>
+              ${selectedItem.viewName ? `<span class="view-name-badge mono">${escapeHtml(selectedItem.viewName)}</span>` : ''}
             </div>
             <button class="btn btn-primary btn-sm" id="btnTapSelected" type="button">Tap</button>
           </div>
           <dl class="detail-grid">
+            ${selectedItem.viewName ? `<dt>View</dt><dd class="mono">${escapeHtml(selectedItem.viewName)}</dd>` : ''}
             <dt>Frame</dt>
             <dd class="mono">${Math.round(f.x)}, ${Math.round(f.y)} · ${Math.round(f.width)}×${Math.round(f.height)}</dd>
             ${selectedItem.label ? `<dt>Label</dt><dd>${escapeHtml(selectedItem.label)}</dd>` : ''}
@@ -1041,21 +1086,36 @@
     $inspectorBody.innerHTML = `
       <div class="tab-panel ${animateClass}">
         <div class="tree-toolbar">
-          <input id="treeSearchInput" class="input" type="search" placeholder="Filter @e1, role, label…" value="${escapeHtml(state.treeFilter)}" />
-          <span class="tree-count mono">${filtered.length}/${allNodes.length}</span>
+          <input id="treeSearchInput" class="input" type="search" placeholder="Filter view, label, @e1…" value="${escapeHtml(state.treeFilter)}" />
+          <span class="tree-count mono">${filtered.length}</span>
+        </div>
+        <div class="tree-mode-bar">
+          <div class="segmented segmented-sm" role="group" aria-label="Tree filter mode">
+            <button data-tree-mode="clean" class="${state.treeViewMode === 'clean' ? 'active' : ''}" type="button">Clean</button>
+            <button data-tree-mode="interactive" class="${state.treeViewMode === 'interactive' ? 'active' : ''}" type="button">Interactive</button>
+            <button data-tree-mode="raw" class="${state.treeViewMode === 'raw' ? 'active' : ''}" type="button">Raw (${allNodes.length})</button>
+          </div>
         </div>
         <div class="tree-list" id="treeList">
           ${filtered.length === 0
             ? `<div class="muted-empty">No matching elements</div>`
             : filtered.map(({ node, depth }) => {
-                const pad = q ? 8 : Math.min(depth * 14 + 8, 124);
-                const text = node.label || node.value || node.placeholder || node.identifier || '';
+                const pad = (q || state.treeViewMode === 'interactive') ? 8 : Math.min(depth * 11 + 8, 96);
+                const text = node.label || node.value || node.placeholder || '';
+                const isGenericWrapper = (node.role === 'group' || node.role === 'stack') && Boolean(node.viewName);
+                const badgeHtml = isGenericWrapper
+                  ? `<span class="view-name-badge mono">${escapeHtml(node.viewName)}</span>`
+                  : `<span class="role-badge role-${escapeHtml(node.role)}">${escapeHtml(node.role)}</span>${node.viewName ? `<span class="view-name-inline mono">${escapeHtml(node.viewName)}</span>` : ''}`;
+                const idHtml = node.identifier && node.identifier !== text
+                  ? `<span class="tree-id mono">#${escapeHtml(node.identifier)}</span>`
+                  : '';
                 const sel = node.ref === state.selectedNodeRef ? 'selected' : '';
                 return `
-                  <div class="tree-row ${sel}" data-node-ref="${escapeHtml(node.ref)}" style="padding-left:${pad}px" title="Click to tap ${escapeHtml(node.ref)}">
+                  <div class="tree-row ${sel}" data-node-ref="${escapeHtml(node.ref)}" style="padding-left:${pad}px" title="Click to tap ${escapeHtml(node.ref)}${node.viewName ? ' (' + escapeHtml(node.viewName) + ')' : ''}">
                     <span class="tree-ref mono">${escapeHtml(node.ref)}</span>
-                    <span class="role-badge role-${escapeHtml(node.role)}">${escapeHtml(node.role)}</span>
-                    <span class="tree-label">${text ? escapeHtml(text) : ''}</span>
+                    ${badgeHtml}
+                    ${text ? `<span class="tree-label">${escapeHtml(text)}</span>` : ''}
+                    ${idHtml}
                     ${node.isFocused ? `<span class="tree-focus-dot" title="Focused"></span>` : ''}
                   </div>
                 `;
@@ -1084,6 +1144,15 @@
         renderTreeTab(simId, snap, '');
       });
     }
+    $inspectorBody.querySelectorAll('[data-tree-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.treeMode;
+        if (nextMode && nextMode !== state.treeViewMode) {
+          state.treeViewMode = nextMode;
+          renderTreeTab(simId, snap, '');
+        }
+      });
+    });
 
     const nodeByRef = new Map(allNodes.map(x => [x.node.ref, x.node]));
     document.querySelectorAll('#treeList .tree-row').forEach(row => {

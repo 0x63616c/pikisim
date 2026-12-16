@@ -62,7 +62,41 @@ public func pikiRenderView<V: View>(_ view: V, context: RenderContext, path: Str
     context.activePaths.insert(path)
     context.installProperties(of: view, at: path)
     let body = view.body
-    return pikiRenderView(body, context: context, path: "\(path)/body")
+    let rendered = pikiRenderView(body, context: context, path: "\(path)/body")
+    if rendered.viewTypeName == nil, let name = _pikiCleanViewTypeName(V.self) {
+        rendered.viewTypeName = name
+    }
+    return rendered
+}
+
+private func _pikiCleanViewTypeName<V>(_ type: V.Type) -> String? {
+    let raw = String(describing: type)
+    // Strip generic parameter lists (e.g. "CardView<Text>" -> "CardView")
+    let base: String
+    if let lt = raw.firstIndex(of: "<") {
+        base = String(raw[..<lt])
+    } else {
+        base = raw
+    }
+    // Strip module qualifiers if present
+    let short = base.split(separator: ".").last.map(String.init) ?? base
+    if short.isEmpty || short.hasPrefix("_") || short.hasPrefix("(") {
+        return nil
+    }
+    switch short {
+    case "ModifiedContent", "TupleView", "Optional", "Group", "AnyView", "EmptyView",
+         "ForEach", "EquatableView", "SubscriptionView", "Label", "Button", "Text",
+         "Image", "VStack", "HStack", "ZStack", "LazyVStack", "LazyHStack", "LazyVGrid",
+         "LazyHGrid", "ScrollView", "List", "Form", "Section", "NavigationStack",
+         "NavigationLink", "TabView", "Tab", "GeometryReader", "ViewThatFits",
+         "Spacer", "Divider", "Color", "LinearGradient", "Circle", "Capsule",
+         "Rectangle", "RoundedRectangle", "UnevenRoundedRectangle", "TextField",
+         "SecureField", "TextEditor", "Toggle", "Picker", "ProgressView",
+         "AsyncImage", "ShareLink", "Menu", "ButtonStyleConfiguration":
+        return nil
+    default:
+        return short
+    }
 }
 
 private func _pikiRenderUIViewRepresentable(_ rep: any UIViewRepresentable, context: RenderContext, path: String) -> RenderNode {

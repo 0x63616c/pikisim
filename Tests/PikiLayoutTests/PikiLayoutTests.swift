@@ -582,9 +582,9 @@ final class PikiLayoutTests: XCTestCase {
             return nil
         }.first
         XCTAssertNotNil(redFill)
-        // Floating partial sheet is inset 10pt from left/right/bottom with fitted height (~140 + 24 = 164pt)
-        XCTAssertEqual(redFill?.minX ?? 0, 10, accuracy: 1.5)
-        XCTAssertEqual(redFill?.maxY ?? 0, 864, accuracy: 1.5)
+        // Floating partial sheet is inset 8pt from left/right/bottom with proportionally scaled fitted card
+        XCTAssertEqual(redFill?.minX ?? 0, 8, accuracy: 1.5)
+        XCTAssertEqual(redFill?.maxY ?? 0, 866, accuracy: 1.5)
         XCTAssertLessThan(redFill?.height ?? 999, 200)
         XCTAssertGreaterThan(redFill?.height ?? 0, 130)
     }

@@ -480,6 +480,7 @@ public struct SemanticNode: Codable, Sendable, Equatable {
     public var value: String?
     public var placeholder: String?
     public var identifier: String?
+    public var viewName: String?
     public var frame: PikiRect
     public var isInteractive: Bool
     public var isEnabled: Bool
@@ -493,6 +494,7 @@ public struct SemanticNode: Codable, Sendable, Equatable {
         value: String? = nil,
         placeholder: String? = nil,
         identifier: String? = nil,
+        viewName: String? = nil,
         frame: PikiRect = .zero,
         isInteractive: Bool = false,
         isEnabled: Bool = true,
@@ -505,6 +507,7 @@ public struct SemanticNode: Codable, Sendable, Equatable {
         self.value = value
         self.placeholder = placeholder
         self.identifier = identifier
+        self.viewName = viewName
         self.frame = frame
         self.isInteractive = isInteractive
         self.isEnabled = isEnabled
