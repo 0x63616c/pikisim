@@ -249,6 +249,9 @@ public final class RenderNode: @unchecked Sendable {
     public var onGeometryChange: [(key: String, callback: (PikiRect, DeviceProfile) -> Void)] = []
     public var hideTabBar: Bool = false
     public var hideNavigationBar: Bool = false
+    public var hideNavBackButton: Bool = false
+    public var isPrincipalToolbarItem: Bool = false
+    public var isPlainTextField: Bool = false
     public var scrollContentMargins: PikiEdgeInsets = .zero
     public var selectedCandidateIndex: Int = 0
 
@@ -310,6 +313,8 @@ public final class RenderNode: @unchecked Sendable {
             && onGeometryChange.isEmpty
             && !hideTabBar
             && !hideNavigationBar
+            && !hideNavBackButton
+            && !isPrincipalToolbarItem
             && scrollContentMargins == .zero
             && accessibilityIdentifier == nil
             && accessibilityLabel == nil
@@ -380,11 +385,22 @@ public final class RenderNode: @unchecked Sendable {
         return false
     }
 
-    /// Checks whether this node or any direct transparent wrapper requests ignoring safe area.
+    /// Checks whether this node or any descendant requests hiding the navigation back button.
+    public func wantsHideNavBackButton() -> Bool {
+        if hideNavBackButton { return true }
+        for child in children {
+            if case .navigationStack = child.kind { continue }
+            if child.wantsHideNavBackButton() { return true }
+        }
+        return false
+    }
+
+    /// Checks whether this node or any direct foreground wrapper requests ignoring safe area.
+    /// Note: `.background`'s background layer expands independently in LayoutEngine without shifting foreground safe area.
     public func wantsIgnoreSafeArea() -> Bool {
         if ignoresSafeArea { return true }
         switch kind {
-        case .group, .padding, .frame, .background, .overlay:
+        case .group, .padding, .frame, .overlay:
             return children.contains { $0.wantsIgnoreSafeArea() }
         default:
             return false

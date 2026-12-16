@@ -36,6 +36,9 @@ public func pikiRenderView<V: View>(_ view: V, context: RenderContext, path: Str
     if let primitive = view as? _PikiRenderable {
         return primitive._pikiRender(context: context, path: path)
     }
+    if let rep = view as? any UIViewRepresentable {
+        return rep._pikiRenderRepresentable(context: context, path: path)
+    }
     if let shape = view as? any Shape {
         return RenderNode(
             path: path,

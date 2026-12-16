@@ -796,7 +796,7 @@ private struct RasterCanvas {
                 let alreadyBold = pathLower.contains("bold") || pathLower.contains("semibold") || pathLower.contains("heavy") || pathLower.contains("black")
                 let emboldenPx: Int
                 if wantsBold && !alreadyBold {
-                    let ratio: Float = (weight == .semibold) ? 0.022 : 0.036
+                    let ratio: Float = (weight == .semibold) ? 0.032 : 0.044
                     emboldenPx = max(1, Int((pxFontSizeF * ratio).rounded()))
                 } else {
                     emboldenPx = 0
@@ -1365,8 +1365,17 @@ private struct RasterCanvas {
     }
 
     private mutating func drawSymbolFallback(rect: PikiRect, symbolName: String, tintColor: PikiColor?) {
+        let stripped = symbolName.hasPrefix("sf:") ? String(symbolName.dropFirst(3)) : symbolName
+        let lower = stripped.lowercased()
+        let color = tintColor ?? PikiColor(r: 0.55, g: 0.55, b: 0.6, a: 1.0)
+
+        if let svg = Self.builtInSFSymbolSVG(for: lower) {
+            let asset = LoadedSVGAsset(data: Data(svg.utf8), renderingIntent: .template)
+            drawSVGImage(svgAsset: asset, rect: rect, contentMode: "aspectFit", tintColor: color)
+            return
+        }
+
         let glyph: String
-        let lower = symbolName.lowercased()
         if lower.contains("plus") { glyph = "+" }
         else if lower.contains("minus") { glyph = "-" }
         else if lower.contains("xmark") || lower.contains("close") { glyph = "x" }
@@ -1378,14 +1387,11 @@ private struct RasterCanvas {
         else if lower.contains("info") { glyph = "i" }
         else if lower.contains("question") { glyph = "?" }
         else {
-            // Subtle rounded icon badge for unrecognized SF Symbols
-            let color = tintColor ?? PikiColor(r: 0.55, g: 0.55, b: 0.6, a: 0.85)
             let cr = min(rect.width, rect.height) * 0.25
             drawStrokeRect(rect: rect, color: color, lineWidth: 1.5, cornerRadius: cr)
             return
         }
 
-        let color = tintColor ?? PikiColor(r: 0.4, g: 0.4, b: 0.45, a: 1.0)
         let size = max(min(rect.width, rect.height) * 0.72, 10.0)
         drawText(
             rect: rect,
@@ -1398,6 +1404,291 @@ private struct RasterCanvas {
             alignment: .center,
             lineLimit: 1
         )
+    }
+
+    private static func builtInSFSymbolSVG(for lower: String) -> String? {
+        switch lower {
+        case "eye.slash", "eye.slash.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 12 C4.8 7.5 8.2 5.5 12 5.5 C15.8 5.5 19.2 7.5 22 12 C19.2 16.5 15.8 18.5 12 18.5 C8.2 18.5 4.8 16.5 2 12 Z"/>
+              <circle cx="12" cy="12" r="3.1"/>
+              <line x1="3.5" y1="3.5" x2="20.5" y2="20.5"/>
+            </svg>
+            """
+        case "eye", "eye.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 12 C4.8 7.5 8.2 5.5 12 5.5 C15.8 5.5 19.2 7.5 22 12 C19.2 16.5 15.8 18.5 12 18.5 C8.2 18.5 4.8 16.5 2 12 Z"/>
+              <circle cx="12" cy="12" r="3.2"/>
+            </svg>
+            """
+        case "applelogo", "apple.logo":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000">
+              <path d="M16.4 12.6 C16.4 10.2 18.4 9.0 18.5 8.9 C17.4 7.3 15.6 7.0 15.0 7.0 C13.5 6.8 12.1 7.9 11.4 7.9 C10.6 7.9 9.5 7.0 8.3 7.0 C6.7 7.0 5.3 7.9 4.5 9.4 C2.8 12.3 4.1 16.5 5.7 18.8 C6.5 19.9 7.5 21.2 8.7 21.1 C9.9 21.1 10.4 20.3 11.8 20.3 C13.2 20.3 13.7 21.1 14.9 21.1 C16.2 21.1 17.0 19.9 17.8 18.8 C18.7 17.4 19.1 16.1 19.1 16.0 C19.1 16.0 16.4 15.0 16.4 12.6 Z"/>
+              <path d="M14.1 5.4 C14.8 4.6 15.2 3.5 15.1 2.4 C14.1 2.4 12.9 3.0 12.2 3.9 C11.6 4.6 11.1 5.7 11.2 6.8 C12.3 6.9 13.4 6.2 14.1 5.4 Z"/>
+            </svg>
+            """
+        case "chevron.left":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 5 8 12 15 19"/>
+            </svg>
+            """
+        case "chevron.right":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 5 16 12 9 19"/>
+            </svg>
+            """
+        case "xmark":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round">
+              <line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>
+            </svg>
+            """
+        case "checkmark":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4.5 12.5 9.5 17.5 19.5 6.5"/>
+            </svg>
+            """
+        case "plus":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            """
+        case "magnifyingglass":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round">
+              <circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="20.5" y2="20.5"/>
+            </svg>
+            """
+        case "arrow.left", "arrow.backward":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"/><polyline points="11 6 5 12 11 18"/>
+            </svg>
+            """
+        case "arrow.right", "arrow.forward":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/>
+            </svg>
+            """
+        case "arrow.up":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/>
+            </svg>
+            """
+        case "arrow.down":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"/><polyline points="6 13 12 19 18 13"/>
+            </svg>
+            """
+        case "chevron.up":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="5 15 12 8 19 15"/>
+            </svg>
+            """
+        case "chevron.down":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="5 9 12 16 19 9"/>
+            </svg>
+            """
+        case "gear", "gearshape", "gearshape.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2"/>
+              <circle cx="12" cy="12" r="7.2"/>
+              <line x1="12" y1="2.5" x2="12" y2="4.8"/><line x1="12" y1="19.2" x2="12" y2="21.5"/>
+              <line x1="2.5" y1="12" x2="4.8" y2="12"/><line x1="19.2" y1="12" x2="21.5" y2="12"/>
+              <line x1="5.2" y1="5.2" x2="6.9" y2="6.9"/><line x1="17.1" y1="17.1" x2="18.8" y2="18.8"/>
+              <line x1="18.8" y1="5.2" x2="17.1" y2="6.9"/><line x1="6.9" y1="17.1" x2="5.2" y2="18.8"/>
+            </svg>
+            """
+        case "bell", "bell.fill", "bell.badge", "bell.badge.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 15 V10 C18 6.7 15.3 4 12 4 C8.7 4 6 6.7 6 10 V15 L4 17.5 H20 L18 15 Z"/>
+              <path d="M10 19.5 C10.6 20.6 13.4 20.6 14 19.5"/>
+            </svg>
+            """
+        case "person", "person.fill", "person.crop.circle", "person.crop.circle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="8" r="3.6"/>
+              <path d="M5 20 C5.5 16.2 8.2 14.2 12 14.2 C15.8 14.2 18.5 16.2 19 20"/>
+            </svg>
+            """
+        case "person.2", "person.2.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="9.2" cy="8.2" r="3.2"/>
+              <path d="M3.5 19.5 C4 16.2 6.3 14.5 9.2 14.5 C12.1 14.5 14.4 16.2 14.9 19.5"/>
+              <circle cx="16.5" cy="9.2" r="2.5"/>
+              <path d="M16.5 14.5 C18.8 14.7 20.4 16.1 20.8 18.8"/>
+            </svg>
+            """
+        case "house", "house.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3.5 11.5 12 4 20.5 11.5"/>
+              <path d="M6 10.5 V19.5 H18 V10.5"/>
+            </svg>
+            """
+        case "hanger":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 10 V8.5 C12 7.2 13.8 6.8 13.8 5.4 C13.8 4.3 13 3.5 12 3.5 C11 3.5 10.2 4.3 10.2 5.2"/>
+              <path d="M12 10 L3.5 16.5 C2.8 17 3.2 18.2 4.1 18.2 H19.9 C20.8 18.2 21.2 17 20.5 16.5 L12 10 Z"/>
+            </svg>
+            """
+        case "tshirt", "tshirt.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8.5 4.5 L4 7 L5.8 11 L8 10 V19.5 H16 V10 L18.2 11 L20 7 L15.5 4.5 C14.5 6.2 9.5 6.2 8.5 4.5 Z"/>
+            </svg>
+            """
+        case "camera", "camera.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 8.5 H7.2 L8.8 6 H15.2 L16.8 8.5 H20 V19 H4 Z"/>
+              <circle cx="12" cy="13.5" r="3.2"/>
+            </svg>
+            """
+        case "photo", "photo.fill", "photo.on.rectangle", "photo.on.rectangle.angled":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="5" width="17" height="14" rx="2"/>
+              <circle cx="8.5" cy="9.5" r="1.4"/>
+              <polyline points="4.5 17 9.5 12.5 13 15.5 16 12.5 19.5 16.5"/>
+            </svg>
+            """
+        case "ellipsis", "ellipsis.circle":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000">
+              <circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/>
+            </svg>
+            """
+        case "slider.horizontal.3", "line.3.horizontal.decrease", "line.3.horizontal.decrease.circle":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round">
+              <line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2" fill="#000"/>
+              <line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="#000"/>
+              <line x1="4" y1="17" x2="20" y2="17"/><circle cx="10" cy="17" r="2" fill="#000"/>
+            </svg>
+            """
+        case "heart", "heart.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20 C12 20 4 14.8 4 9.2 C4 6.5 6.1 4.5 8.5 4.5 C10.1 4.5 11.4 5.4 12 6.6 C12.6 5.4 13.9 4.5 15.5 4.5 C17.9 4.5 20 6.5 20 9.2 C20 14.8 12 20 12 20 Z"/>
+            </svg>
+            """
+        case "bubble.right", "bubble.left", "message", "message.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 6.5 C4.5 5.4 5.4 4.5 6.5 4.5 H17.5 C18.6 4.5 19.5 5.4 19.5 6.5 V14.5 C19.5 15.6 18.6 16.5 17.5 16.5 H9.5 L5.5 19.5 V16.5 H6.5 C5.4 16.5 4.5 15.6 4.5 14.5 Z"/>
+            </svg>
+            """
+        case "sparkles", "sparkle", "wand.and.stars":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3 L13.8 9.2 L20 11 L13.8 12.8 L12 19 L10.2 12.8 L4 11 L10.2 9.2 Z"/>
+            </svg>
+            """
+        case "star", "star.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 3.5 14.6 9 20.5 9.7 16.1 13.8 17.3 19.7 12 16.8 6.7 19.7 7.9 13.8 3.5 9.7 9.4 9"/>
+            </svg>
+            """
+        case "square.grid.2x2", "square.grid.2x2.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/>
+              <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/>
+              <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/>
+              <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>
+            </svg>
+            """
+        case "lock", "lock.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="11" width="14" height="9.5" rx="2"/>
+              <path d="M8.5 11 V7.8 C8.5 5.8 10.1 4.2 12 4.2 C13.9 4.2 15.5 5.8 15.5 7.8 V11"/>
+            </svg>
+            """
+        case "key", "key.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="8" cy="12" r="3.5"/>
+              <line x1="11.5" y1="12" x2="20" y2="12"/>
+              <line x1="17" y1="12" x2="17" y2="15.2"/>
+              <line x1="20" y1="12" x2="20" y2="14.5"/>
+            </svg>
+            """
+        case "trash", "trash.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="6.5" x2="20" y2="6.5"/>
+              <path d="M9 6.5 V4.5 H15 V6.5"/>
+              <path d="M6.5 6.5 L7.5 19.5 H16.5 L17.5 6.5"/>
+            </svg>
+            """
+        case "pencil", "square.and.pencil":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 19.5 L5.5 15.5 L16.2 4.8 L19.2 7.8 L8.5 18.5 Z"/>
+            </svg>
+            """
+        case "checkmark.circle", "checkmark.circle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="8.5"/><polyline points="8.2 12.2 10.8 14.8 16 9.4"/>
+            </svg>
+            """
+        case "xmark.circle", "xmark.circle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="12" cy="12" r="8.5"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/>
+            </svg>
+            """
+        case "plus.circle", "plus.circle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="12" cy="12" r="8.5"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>
+            </svg>
+            """
+        case "info.circle", "info.circle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="12" cy="12" r="8.5"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.9" fill="#000"/>
+            </svg>
+            """
+        case "exclamationmark.triangle", "exclamationmark.triangle.fill":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 4 L21 19.5 H3 Z"/><line x1="12" y1="10" x2="12" y2="14.2"/><circle cx="12" cy="16.8" r="0.8" fill="#000"/>
+            </svg>
+            """
+        case "wifi":
+            return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 20" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round">
+              <path d="M2.2 7.6 C7.6 2.4 16.4 2.4 21.8 7.6"/>
+              <path d="M5.8 11.8 C9.2 8.5 14.8 8.5 18.2 11.8"/>
+              <circle cx="12" cy="16.2" r="2.0" fill="#000" stroke="none"/>
+            </svg>
+            """
+        default:
+            return nil
+        }
     }
 
     // MARK: - Tap Indicator

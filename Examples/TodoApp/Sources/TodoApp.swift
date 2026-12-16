@@ -62,6 +62,7 @@ struct TodoListView: View {
 
             HStack(spacing: 8) {
                 TextField("New task...", text: $draft)
+                    .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("new-task-field")
                 Button("Add") {
                     store.add(draft)

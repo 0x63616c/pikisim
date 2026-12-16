@@ -210,6 +210,8 @@ public final class ViewHost: @unchecked Sendable {
         }
 
         // Run layout inside RenderContext so GeometryReader closures have access to StateStore & Environment
+        engine.fullScreenBounds = fullBounds
+        engine.safeAreaBounds = safeBounds
         RenderContext.$current.withValue(context) {
             let rootSize = engine.measure(
                 builtRoot,
@@ -1370,7 +1372,8 @@ public final class ViewHost: @unchecked Sendable {
             case .navigationStack(let title, let backTitle, let canPop, _, let leading, let trailing):
                 role = .navigationStack
                 label = label ?? title
-                if canPop {
+                let hideBack = node.children.first?.wantsHideNavBackButton() == true
+                if canPop && !hideBack {
                     let backRef = nextRef()
                     refToNavBack[backRef] = node
                     childSemantics.append(SemanticNode(
@@ -1661,24 +1664,27 @@ public final class ViewHost: @unchecked Sendable {
             commands.append(.popClip)
 
         case .navigationStack(let title, let backTitle, let canPop, _, let leading, let trailing):
+            for child in node.children {
+                emitCommands(for: child, into: &commands)
+            }
             let hidesBar = node.children.first?.wantsHideNavigationBar() == true
-            let showBar = !hidesBar && ((title != nil && !(title?.isEmpty ?? true)) || canPop || !leading.isEmpty || !trailing.isEmpty)
+            let hideBack = node.children.first?.wantsHideNavBackButton() == true
+            let effectiveCanPop = canPop && !hideBack
+            let showBar = !hidesBar && ((title != nil && !(title?.isEmpty ?? true)) || effectiveCanPop || !leading.isEmpty || !trailing.isEmpty)
             if showBar {
                 let barRect = PikiRect(x: node.frame.minX, y: node.frame.minY, width: node.frame.width, height: LayoutEngine.navBarHeight)
-                let barBg = colorScheme == .dark
-                    ? PikiColor(r: 0.10, g: 0.10, b: 0.11, a: 0.96)
-                    : PikiColor(r: 0.97, g: 0.97, b: 0.98, a: 0.96)
-                let sepColor = colorScheme == .dark
-                    ? PikiColor(r: 0.22, g: 0.22, b: 0.24, a: 1)
-                    : PikiColor(r: 0.84, g: 0.84, b: 0.86, a: 1)
-                commands.append(.fillRect(rect: barRect, color: barBg, cornerRadius: 0))
-                commands.append(.fillRect(
-                    rect: PikiRect(x: barRect.minX, y: barRect.maxY - 0.5, width: barRect.width, height: 0.5),
-                    color: sepColor,
-                    cornerRadius: 0
-                ))
+                if colorScheme == .light {
+                    let barBg = PikiColor(r: 0.97, g: 0.97, b: 0.98, a: 0.96)
+                    let sepColor = PikiColor(r: 0.84, g: 0.84, b: 0.86, a: 1)
+                    commands.append(.fillRect(rect: barRect, color: barBg, cornerRadius: 0))
+                    commands.append(.fillRect(
+                        rect: PikiRect(x: barRect.minX, y: barRect.maxY - 0.5, width: barRect.width, height: 0.5),
+                        color: sepColor,
+                        cornerRadius: 0
+                    ))
+                }
 
-                if canPop, let backRect = node.navBackButtonFrame {
+                if effectiveCanPop, let backRect = node.navBackButtonFrame {
                     commands.append(.text(
                         rect: backRect,
                         text: "< \(backTitle ?? "Back")",
@@ -1692,7 +1698,8 @@ public final class ViewHost: @unchecked Sendable {
                     ))
                 }
 
-                let hasPrincipalTitle = (leading + trailing).contains { item in
+                let hasPrincipalItem = trailing.contains(where: \.isPrincipalToolbarItem)
+                let hasPrincipalTitle = hasPrincipalItem || (leading + trailing).contains { item in
                     guard let t = title, !t.isEmpty else { return false }
                     return item.extractText()?.trimmingCharacters(in: .whitespacesAndNewlines) == t
                 }
@@ -1714,9 +1721,6 @@ public final class ViewHost: @unchecked Sendable {
                 for item in leading + trailing {
                     emitCommands(for: item, into: &commands)
                 }
-            }
-            for child in node.children {
-                emitCommands(for: child, into: &commands)
             }
 
         case .tabView(let tabs, let selectedIndex, _):
@@ -1744,12 +1748,21 @@ public final class ViewHost: @unchecked Sendable {
                         let f = node.tabItemFrames[i]
                         let isSelected = (i == idx)
                         let tint: PikiColor = isSelected ? .blue : .gray
-                        // Icon dot/badge + title
-                        commands.append(.fillRect(
-                            rect: PikiRect(x: f.midX - 9, y: f.minY + 8, width: 18, height: 18),
-                            color: PikiColor(r: tint.r, g: tint.g, b: tint.b, a: isSelected ? 0.22 : 0.12),
-                            cornerRadius: 5
-                        ))
+                        if let sym = tab.systemImage, !sym.isEmpty {
+                            commands.append(.image(
+                                rect: PikiRect(x: f.midX - 11, y: f.minY + 6, width: 22, height: 22),
+                                assetName: "sf:\(sym)",
+                                base64PNG: nil,
+                                contentMode: "aspectFit",
+                                tintColor: tint
+                            ))
+                        } else {
+                            commands.append(.fillRect(
+                                rect: PikiRect(x: f.midX - 9, y: f.minY + 8, width: 18, height: 18),
+                                color: PikiColor(r: tint.r, g: tint.g, b: tint.b, a: isSelected ? 0.22 : 0.12),
+                                cornerRadius: 5
+                            ))
+                        }
                         commands.append(.text(
                             rect: PikiRect(x: f.minX + 4, y: f.minY + 30, width: max(0, f.width - 8), height: 16),
                             text: tab.title,
@@ -1897,21 +1910,26 @@ public final class ViewHost: @unchecked Sendable {
 
         case .textField(let placeholder, let text, let isSecure, let font, let textColor, _, _):
             let isFocused = (focusedPath == node.path)
-            let bg = colorScheme == .dark
-                ? PikiColor(r: 0.14, g: 0.14, b: 0.16, a: 1)
-                : PikiColor(r: 0.96, g: 0.96, b: 0.97, a: 1)
-            let border = isFocused
-                ? PikiColor.blue
-                : (colorScheme == .dark ? PikiColor(r: 0.28, g: 0.28, b: 0.30, a: 1) : PikiColor(r: 0.80, g: 0.80, b: 0.84, a: 1))
-            commands.append(.fillRect(rect: node.frame, color: bg, cornerRadius: 8))
-            commands.append(.strokeRect(rect: node.frame, color: border, lineWidth: isFocused ? 2.0 : 1.0, cornerRadius: 8))
+            if !node.isPlainTextField {
+                let bg = colorScheme == .dark
+                    ? PikiColor(r: 0.14, g: 0.14, b: 0.16, a: 1)
+                    : PikiColor(r: 0.96, g: 0.96, b: 0.97, a: 1)
+                let border = isFocused
+                    ? PikiColor.blue
+                    : (colorScheme == .dark ? PikiColor(r: 0.28, g: 0.28, b: 0.30, a: 1) : PikiColor(r: 0.80, g: 0.80, b: 0.84, a: 1))
+                commands.append(.fillRect(rect: node.frame, color: bg, cornerRadius: 8))
+                commands.append(.strokeRect(rect: node.frame, color: border, lineWidth: isFocused ? 2.0 : 1.0, cornerRadius: 8))
+            }
 
             let displayText = text.isEmpty ? placeholder : (isSecure ? String(repeating: "•", count: text.count) : text)
-            let displayColor = text.isEmpty ? PikiColor.gray : textColor
+            let displayColor = text.isEmpty
+                ? (colorScheme == .dark ? PikiColor(r: 0.48, g: 0.48, b: 0.50, a: 1) : PikiColor.gray)
+                : textColor
+            let insetX: Double = node.isPlainTextField ? 0 : 10
             let textInsetRect = PikiRect(
-                x: node.frame.minX + 10,
+                x: node.frame.minX + insetX,
                 y: node.frame.minY + (node.frame.height - font.size * 1.25) / 2,
-                width: max(0, node.frame.width - 20),
+                width: max(0, node.frame.width - insetX * 2),
                 height: font.size * 1.25
             )
             commands.append(.text(
@@ -2049,24 +2067,13 @@ public final class ViewHost: @unchecked Sendable {
                     tintColor: tintColor
                 ))
             } else if let systemName {
-                // Clean SF Symbol placeholder badge
                 let tint = tintColor ?? (colorScheme == .dark ? .white : .black)
-                commands.append(.fillRect(
+                commands.append(.image(
                     rect: node.frame,
-                    color: PikiColor(r: tint.r, g: tint.g, b: tint.b, a: 0.14),
-                    cornerRadius: min(node.frame.width, node.frame.height) * 0.25
-                ))
-                let glyph = Self.sfSymbolGlyph(systemName)
-                commands.append(.text(
-                    rect: node.frame,
-                    text: glyph,
-                    fontFamily: nil,
-                    fontSize: max(11, min(node.frame.width, node.frame.height) * 0.65),
-                    weight: .medium,
-                    italic: false,
-                    color: tint,
-                    alignment: .center,
-                    lineLimit: 1
+                    assetName: "sf:\(systemName)",
+                    base64PNG: nil,
+                    contentMode: contentMode,
+                    tintColor: tint
                 ))
             }
         }
@@ -2105,70 +2112,62 @@ public final class ViewHost: @unchecked Sendable {
         let fg: PikiColor = colorScheme == .dark ? .white : .black
         let isOffline = PikiDeviceStateStore.shared.isOffline
         let isLandscape = device.width > device.height
-        let showTopDynamicIsland = device.hasDynamicIsland && !isLandscape
+        let showDynamicIslandBar = device.hasDynamicIsland && !isLandscape
 
-        // Status bar time ("9:41")
-        let statusY = showTopDynamicIsland ? 17.0 : 4.0
-        let leftInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.leading + 8.0) : 24.0
-        let rightInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.trailing + 8.0) : 24.0
+        // Match real iOS status bar geometry:
+        // On Dynamic Island iPhones (402pt wide), "9:41" is centered in the left ear (midX ≈ 72.5pt, y ≈ 22pt)
+        // and signal + Wi-Fi + battery sit in the right ear (rightMargin ≈ 35pt, y ≈ 25.5pt).
+        let statusY = showDynamicIslandBar ? 22.0 : 4.0
+        let leftEarWidth = showDynamicIslandBar ? max(90.0, (device.width - 126.0) / 2.0) : 80.0
+        let leftInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.leading + 8.0) : 20.0
+        let rightInset = showDynamicIslandBar
+            ? 35.0
+            : ((device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.trailing + 8.0) : 24.0)
+
         commands.append(.text(
-            rect: PikiRect(x: leftInset, y: statusY, width: 64, height: 20),
+            rect: PikiRect(
+                x: showDynamicIslandBar ? 6.0 : leftInset,
+                y: statusY,
+                width: showDynamicIslandBar ? (leftEarWidth - 4.0) : 64.0,
+                height: 21.0
+            ),
             text: "9:41",
             fontFamily: nil,
-            fontSize: 15,
+            fontSize: showDynamicIslandBar ? 16.5 : 15.0,
             weight: .semibold,
             italic: false,
             color: fg,
-            alignment: .leading,
+            alignment: showDynamicIslandBar ? .center : .leading,
             lineLimit: 1
         ))
 
-        // Dynamic Island pill
-        if showTopDynamicIsland {
-            let islandW: Double = 126
-            let islandH: Double = 37
-            commands.append(.fillRect(
-                rect: PikiRect(x: (device.width - islandW) / 2, y: 11, width: islandW, height: islandH),
-                color: .black,
-                cornerRadius: islandH / 2
-            ))
-        } else if device.hasDynamicIsland && isLandscape {
-            let islandW: Double = 37
-            let islandH: Double = 126
-            commands.append(.fillRect(
-                rect: PikiRect(x: 11, y: (device.height - islandH) / 2, width: islandW, height: islandH),
-                color: .black,
-                cornerRadius: islandW / 2
-            ))
-        }
-
-        // Right-side status indicators (signal bars, wifi, battery)
+        // Right-side status indicators (signal bars, Wi-Fi, battery)
         let rightEdge = device.width - rightInset
-        let iconY = statusY + 3
+        let iconY = showDynamicIslandBar ? 26.0 : (statusY + 3.0)
 
-        // Battery body + cap + fill
-        let batW: Double = 24
-        let batH: Double = 12
+        // Battery body + cap + fill (iOS 27×13pt proportions)
+        let batW: Double = 27.0
+        let batH: Double = 13.0
         let batX = rightEdge - batW
         commands.append(.strokeRect(
-            rect: PikiRect(x: batX, y: iconY, width: batW - 2, height: batH),
-            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.45),
+            rect: PikiRect(x: batX, y: iconY, width: batW - 2.5, height: batH),
+            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.42),
             lineWidth: 1.2,
-            cornerRadius: 3
+            cornerRadius: 3.5
         ))
         commands.append(.fillRect(
-            rect: PikiRect(x: batX + 2, y: iconY + 2, width: batW - 6, height: batH - 4),
+            rect: PikiRect(x: batX + 2.0, y: iconY + 2.0, width: batW - 6.5, height: batH - 4.0),
             color: fg,
-            cornerRadius: 1.5
+            cornerRadius: 1.8
         ))
         commands.append(.fillRect(
-            rect: PikiRect(x: batX + batW - 1.5, y: iconY + 4, width: 2, height: 4),
-            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.5),
-            cornerRadius: 1
+            rect: PikiRect(x: batX + batW - 1.5, y: iconY + 4.5, width: 1.8, height: 4.0),
+            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.48),
+            cornerRadius: 0.9
         ))
 
         // Wi-Fi / Offline indicator
-        let wifiX = batX - 20
+        let wifiX = batX - 22.0
         if isOffline {
             commands.append(.text(
                 rect: PikiRect(x: wifiX - 28, y: statusY, width: 44, height: 18),
@@ -2182,31 +2181,24 @@ public final class ViewHost: @unchecked Sendable {
                 lineLimit: 1
             ))
         } else {
-            // Simple crisp signal bars
+            // Crisp iOS cellular signal bars (4 ascending bars)
+            let sigStartX = wifiX - 24.0
             for i in 0..<4 {
-                let barH = Double(4 + i * 2)
-                let barX = wifiX - 22 + Double(i) * 4.5
+                let barH = Double(4.5 + Double(i) * 2.5)
+                let barX = sigStartX + Double(i) * 4.8
                 commands.append(.fillRect(
-                    rect: PikiRect(x: barX, y: iconY + batH - barH, width: 3, height: barH),
+                    rect: PikiRect(x: barX, y: iconY + batH - barH, width: 3.2, height: barH),
                     color: fg,
-                    cornerRadius: 1
+                    cornerRadius: 1.2
                 ))
             }
-            // Wi-Fi dot + arc approximation
-            commands.append(.fillRect(
-                rect: PikiRect(x: wifiX + 4, y: iconY + 8, width: 4, height: 4),
-                color: fg,
-                cornerRadius: 2
-            ))
-            commands.append(.fillRect(
-                rect: PikiRect(x: wifiX + 2, y: iconY + 5, width: 8, height: 2),
-                color: fg,
-                cornerRadius: 1
-            ))
-            commands.append(.fillRect(
-                rect: PikiRect(x: wifiX, y: iconY + 2, width: 12, height: 2),
-                color: fg,
-                cornerRadius: 1
+            // Curved iOS Wi-Fi symbol
+            commands.append(.image(
+                rect: PikiRect(x: wifiX - 1.0, y: iconY - 0.5, width: 17.5, height: 14.0),
+                assetName: "sf:wifi",
+                base64PNG: nil,
+                contentMode: "aspectFit",
+                tintColor: fg
             ))
         }
 

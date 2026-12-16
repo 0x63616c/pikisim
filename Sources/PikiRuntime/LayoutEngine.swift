@@ -24,6 +24,8 @@ public final class LayoutEngine: @unchecked Sendable {
     public let rasterizer: PikiRasterizer
     public let scrollOffsetProvider: (String) -> PikiPoint
     public let scrollOffsetClamper: (String, PikiPoint, PikiSize, PikiSize) -> PikiPoint
+    public var fullScreenBounds: PikiRect?
+    public var safeAreaBounds: PikiRect?
     private var containerSizeStack: [PikiSize] = []
 
     public static let defaultStackSpacing: Double = 8.0
@@ -266,15 +268,16 @@ public final class LayoutEngine: @unchecked Sendable {
                 weight: font.weight,
                 maxWidth: nil
             )
-            let minW = max(120, textSize.width + 24)
+            let hPad: Double = node.isPlainTextField ? 0 : 24
+            let minH: Double = node.isPlainTextField ? max(22, textSize.height + 4) : max(38, textSize.height + 16)
+            let minW = max(node.isPlainTextField ? 60 : 120, textSize.width + hPad)
             let w: Double
             if let pw = proposed.width, pw.isFinite {
                 w = pw
             } else {
                 w = minW
             }
-            let h = max(38, textSize.height + 16)
-            return PikiSize(width: w, height: h)
+            return PikiSize(width: w, height: minH)
 
         case .toggle(let labelText, _, let font, _, _, _):
             let switchW: Double = 51
@@ -405,10 +408,11 @@ public final class LayoutEngine: @unchecked Sendable {
 
         case .zstack(let alignment):
             let flat = node.flattenedChildren()
-            let proposed = ProposedViewSize(width: rect.width, height: rect.height)
             for child in flat {
+                let targetRect = expandedForSafeAreaIfNeeded(rect, for: child)
+                let proposed = ProposedViewSize(width: targetRect.width, height: targetRect.height)
                 let sz = measure(child, proposed: proposed)
-                let childRect = alignedRect(size: sz, in: rect, alignment: alignment)
+                let childRect = alignedRect(size: sz, in: targetRect, alignment: alignment)
                 layout(child, in: childRect)
             }
 
@@ -484,22 +488,30 @@ public final class LayoutEngine: @unchecked Sendable {
 
         case .navigationStack(let title, _, let canPop, _, let leadingItems, let trailingItems):
             let hidesBar = node.children.first?.wantsHideNavigationBar() == true
-            let showBar = !hidesBar && ((title != nil && !(title?.isEmpty ?? true)) || canPop || !leadingItems.isEmpty || !trailingItems.isEmpty)
+            let hideBack = node.children.first?.wantsHideNavBackButton() == true
+            let effectiveCanPop = canPop && !hideBack
+            let showBar = !hidesBar && ((title != nil && !(title?.isEmpty ?? true)) || effectiveCanPop || !leadingItems.isEmpty || !trailingItems.isEmpty)
             let barH = showBar ? Self.navBarHeight : 0
-            if canPop {
+            if showBar && effectiveCanPop {
                 node.navBackButtonFrame = PikiRect(x: rect.minX + 8, y: rect.minY + 4, width: 72, height: 36)
             } else {
                 node.navBackButtonFrame = nil
             }
-            // Lay out toolbar leading / trailing items
-            var lx = rect.minX + (canPop ? 84 : 12)
+            // Lay out toolbar leading, principal (centered), and trailing items
+            var lx = rect.minX + (effectiveCanPop ? 84 : 16)
             for item in leadingItems {
                 let sz = measure(item, proposed: ProposedViewSize(width: 120, height: 36))
                 layout(item, in: PikiRect(x: lx, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
                 lx += sz.width + 8
             }
-            var rx = rect.maxX - 12
-            for item in trailingItems.reversed() {
+            let principalItems = trailingItems.filter(\.isPrincipalToolbarItem)
+            let nonPrincipalTrailing = trailingItems.filter { !$0.isPrincipalToolbarItem }
+            for item in principalItems {
+                let sz = measure(item, proposed: ProposedViewSize(width: max(80, rect.width - 140), height: 36))
+                layout(item, in: PikiRect(x: rect.midX - sz.width / 2, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
+            }
+            var rx = rect.maxX - 16
+            for item in nonPrincipalTrailing.reversed() {
                 let sz = measure(item, proposed: ProposedViewSize(width: 120, height: 36))
                 rx -= sz.width
                 layout(item, in: PikiRect(x: rx, y: rect.minY + (barH - sz.height) / 2, width: sz.width, height: sz.height))
@@ -656,8 +668,9 @@ public final class LayoutEngine: @unchecked Sendable {
 
         case .background(let alignment, let bgNode):
             layoutSingleOrVStack(node.children, in: rect)
-            let bgSize = measure(bgNode, proposed: ProposedViewSize(width: rect.width, height: rect.height))
-            let bgRect = alignedRect(size: bgSize, in: rect, alignment: alignment)
+            let bgTarget = expandedForSafeAreaIfNeeded(rect, for: bgNode)
+            let bgSize = measure(bgNode, proposed: ProposedViewSize(width: bgTarget.width, height: bgTarget.height))
+            let bgRect = alignedRect(size: bgSize, in: bgTarget, alignment: alignment)
             layout(bgNode, in: bgRect)
 
         case .overlay(let alignment, let overlayNode):
@@ -708,6 +721,25 @@ public final class LayoutEngine: @unchecked Sendable {
         case .text, .textField, .divider, .spacer, .color, .linearGradient, .shape, .image:
             break
         }
+    }
+
+    private func expandedForSafeAreaIfNeeded(_ rect: PikiRect, for node: RenderNode) -> PikiRect {
+        guard node.wantsIgnoreSafeArea(),
+              let full = fullScreenBounds,
+              let safe = safeAreaBounds
+        else {
+            return rect
+        }
+        var minX = rect.minX
+        var minY = rect.minY
+        var maxX = rect.maxX
+        var maxY = rect.maxY
+        let eps = 1.5
+        if abs(minX - safe.minX) <= eps { minX = full.minX }
+        if abs(minY - safe.minY) <= eps || abs(minY - (safe.minY + Self.navBarHeight)) <= eps { minY = full.minY }
+        if abs(maxX - safe.maxX) <= eps { maxX = full.maxX }
+        if abs(maxY - safe.maxY) <= eps { maxY = full.maxY }
+        return PikiRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
     }
 
     // MARK: - Stack Algorithms (SwiftUI Flexibility Distribution)

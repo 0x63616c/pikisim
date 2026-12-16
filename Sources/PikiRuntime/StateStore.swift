@@ -215,6 +215,7 @@ public final class RenderContext: @unchecked Sendable {
     public var inheritedTextAlignment: TextAlignmentMode
     public var inheritedLineLimit: Int?
     public var inheritedDisabled: Bool
+    public var inheritedTextFieldRounded: Bool
     public var inheritedTintColor: PikiColor?
 
     // Collected during a render pass
@@ -249,6 +250,7 @@ public final class RenderContext: @unchecked Sendable {
         self.inheritedTextAlignment = .leading
         self.inheritedLineLimit = nil
         self.inheritedDisabled = false
+        self.inheritedTextFieldRounded = false
         self.inheritedTintColor = nil
     }
 

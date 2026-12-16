@@ -302,6 +302,7 @@ struct SignInView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(KansoColor.muted)
                 TextField("you@studio.dev", text: $store.email)
+                    .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("email-field")
             }
 
@@ -310,6 +311,7 @@ struct SignInView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(KansoColor.muted)
                 SecureField("Enter your password", text: $store.password)
+                    .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("password-field")
             }
 

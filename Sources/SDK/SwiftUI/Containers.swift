@@ -743,7 +743,10 @@ public struct ToolbarItem<ID, Content: View>: ToolbarContent {
 
     public func _pikiCollectToolbar(context: RenderContext, path: String) -> (leading: [RenderNode], trailing: [RenderNode]) {
         let node = pikiRenderView(content, context: context, path: path)
-        if placement.isLeading {
+        if placement == .principal {
+            node.isPrincipalToolbarItem = true
+            return ([], [node])
+        } else if placement.isLeading {
             return ([node], [])
         } else {
             return ([], [node])

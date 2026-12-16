@@ -539,6 +539,7 @@ public struct Button<Label: View>: View, _PikiRenderable {
             children: [labelNode]
         )
         node.isDisabled = context.inheritedDisabled
+        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }
@@ -609,6 +610,7 @@ public struct TextField<Label: View>: View, _PikiRenderable {
             )
         )
         node.isDisabled = context.inheritedDisabled
+        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }
@@ -647,6 +649,7 @@ public struct SecureField<Label: View>: View, _PikiRenderable {
             )
         )
         node.isDisabled = context.inheritedDisabled
+        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }
@@ -678,6 +681,7 @@ public struct TextEditor: View, _PikiRenderable {
             )
         )
         node.isDisabled = context.inheritedDisabled
+        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }
@@ -749,6 +753,7 @@ public struct Toggle<Label: View>: View, _PikiRenderable {
             children: children
         )
         node.isDisabled = context.inheritedDisabled
+        node.isPlainTextField = !context.inheritedTextFieldRounded
         return node
     }
 }

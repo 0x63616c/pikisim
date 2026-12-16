@@ -444,7 +444,12 @@ internal final class FontManager: @unchecked Sendable {
         var list: [String] = []
 
         #if os(macOS)
+        let isRounded = lower.contains("rounded")
         if isMono {
+            if isItalic {
+                list.append("/System/Library/Fonts/SFNSMonoItalic.ttf")
+            }
+            list.append("/System/Library/Fonts/SFNSMono.ttf")
             if isBold {
                 list.append("/System/Library/Fonts/Supplemental/Courier New Bold.ttf")
             }
@@ -462,7 +467,15 @@ internal final class FontManager: @unchecked Sendable {
             }
             list.append("/System/Library/Fonts/Supplemental/Georgia.ttf")
             list.append("/System/Library/Fonts/Supplemental/Times New Roman.ttf")
+        } else if isRounded {
+            list.append("/System/Library/Fonts/SFNSRounded.ttf")
         }
+
+        // Apple San Francisco is the native iOS/macOS system UI font.
+        if isItalic {
+            list.append("/System/Library/Fonts/SFNSItalic.ttf")
+        }
+        list.append("/System/Library/Fonts/SFNS.ttf")
 
         if isBold && isItalic {
             list.append("/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf")
@@ -474,7 +487,6 @@ internal final class FontManager: @unchecked Sendable {
             list.append("/System/Library/Fonts/Supplemental/Arial Italic.ttf")
         }
         list.append("/System/Library/Fonts/Supplemental/Arial.ttf")
-        list.append("/System/Library/Fonts/SFNS.ttf")
         list.append("/System/Library/Fonts/HelveticaNeue.ttc")
         #else
         if isMono {

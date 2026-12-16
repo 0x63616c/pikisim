@@ -358,7 +358,12 @@ public struct EnvironmentValues {
     }
 
     public var isEnabled: Bool {
-        get { self[IsEnabledEnvironmentKey.self] }
+        get {
+            if let ctx = RenderContext.current, ctx.inheritedDisabled {
+                return false
+            }
+            return self[IsEnabledEnvironmentKey.self]
+        }
         set { self[IsEnabledEnvironmentKey.self] = newValue }
     }
 

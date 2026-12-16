@@ -145,7 +145,9 @@ public extension View {
     func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all) -> some View {
         _PikiModifierView(content: self) { _, _, renderChild in
             let child = renderChild()
-            child.ignoresSafeArea = true
+            if regions.contains(.container) && !edges.isEmpty {
+                child.ignoresSafeArea = true
+            }
             return child
         }
     }
@@ -183,6 +185,9 @@ public extension View {
         _PikiModifierView(content: self) { context, path, renderChild in
             let primary = renderChild()
             let bgNode = RenderNode(path: "\(path)/bg", kind: .color(style._pikiResolveColor(context: context)))
+            if !edges.isEmpty {
+                bgNode.ignoresSafeArea = true
+            }
             return RenderNode(
                 path: path,
                 kind: .background(alignment: .center, backgroundNode: bgNode),
@@ -449,7 +454,15 @@ public extension View {
     func blur(radius: CGFloat, opaque: Bool = false) -> some View { self }
     func animation<V: Equatable>(_ animation: Animation?, value: V) -> some View { self }
     func listStyle<S: ListStyle>(_ style: S) -> some View { self }
-    func textFieldStyle<S: TextFieldStyle>(_ style: S) -> some View { self }
+    func textFieldStyle<S: TextFieldStyle>(_ style: S) -> some View {
+        let isRounded = (style is RoundedBorderTextFieldStyle)
+        return _PikiModifierView(content: self) { context, _, renderChild in
+            let prev = context.inheritedTextFieldRounded
+            context.inheritedTextFieldRounded = isRounded
+            defer { context.inheritedTextFieldRounded = prev }
+            return renderChild()
+        }
+    }
     func toggleStyle<S: ToggleStyle>(_ style: S) -> some View { self }
     func scrollContentBackground(_ visibility: Visibility) -> some View { self }
     func contentShape<S: Shape>(_ shape: S, eoFill: Bool = false) -> some View { self }
@@ -674,11 +687,19 @@ public extension View {
     }
 
     func navigationBarHidden(_ hidden: Bool) -> some View {
-        self
+        _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            if hidden { child.hideNavigationBar = true }
+            return child
+        }
     }
 
     func navigationBarBackButtonHidden(_ hidesBackButton: Bool = true) -> some View {
-        self
+        _PikiModifierView(content: self) { _, _, renderChild in
+            let child = renderChild()
+            if hidesBackButton { child.hideNavBackButton = true }
+            return child
+        }
     }
 
     func navigationDestination<D: Hashable, C: View>(
@@ -1310,11 +1331,78 @@ public protocol UIViewRepresentable: View {
     static func dismantleUIView(_ uiView: UIViewType, coordinator: Coordinator)
 }
 
+private final class _UIViewRepBox<C, V> {
+    let coordinator: C
+    let uiView: V
+    init(coordinator: C, uiView: V) {
+        self.coordinator = coordinator
+        self.uiView = uiView
+    }
+}
+
 public extension UIViewRepresentable {
     var body: Never { fatalError() }
 
     func makeCoordinator() -> Void where Coordinator == Void { () }
     static func dismantleUIView(_ uiView: UIViewType, coordinator: Coordinator) {}
+
+    internal func _pikiRenderRepresentable(context: RenderContext, path: String) -> RenderNode {
+        let storageKey = "\(path)/uiviewrep"
+        let env = EnvironmentValues()
+        let box: _UIViewRepBox<Coordinator, UIViewType> = context.stateStore.readOrInit(key: storageKey) {
+            let coord = makeCoordinator()
+            let repCtx = UIViewRepresentableContext<Self>(coordinator: coord, environment: env)
+            let v = makeUIView(context: repCtx)
+            return _UIViewRepBox(coordinator: coord, uiView: v)
+        }
+        let repCtx = UIViewRepresentableContext<Self>(coordinator: box.coordinator, environment: env)
+        updateUIView(box.uiView, context: repCtx)
+
+        if let field = box.uiView as? UITextField {
+            return MainActor.assumeIsolated {
+                let ph = field.attributedPlaceholder?.string ?? field.placeholder ?? ""
+                let currentText = field.text ?? ""
+                var fontSpec = context.inheritedFont
+                if let uf = field.font {
+                    fontSpec.size = Double(uf.pointSize)
+                }
+                let textColor = context.effectiveForegroundColor()
+                let node = RenderNode(
+                    path: path,
+                    kind: .textField(
+                        placeholder: ph,
+                        text: currentText,
+                        isSecure: field.isSecureTextEntry,
+                        font: fontSpec,
+                        textColor: textColor,
+                        onUpdate: { newText in
+                            MainActor.assumeIsolated {
+                                field.text = newText
+                                field.sendActions(for: .editingChanged)
+                                NotificationCenter.default.post(name: UITextField.textDidChangeNotification, object: field)
+                            }
+                        },
+                        onSubmit: {
+                            MainActor.assumeIsolated {
+                                _ = field.delegate?.textFieldShouldReturn?(field)
+                            }
+                        }
+                    )
+                )
+                node.isPlainTextField = true
+                node.isDisabled = context.inheritedDisabled || !field.isEnabled
+                if let aLabel = field.accessibilityLabel, !aLabel.isEmpty {
+                    node.accessibilityLabel = aLabel
+                }
+                if let aId = field.accessibilityIdentifier, !aId.isEmpty {
+                    node.accessibilityIdentifier = aId
+                }
+                return node
+            }
+        }
+
+        return RenderNode(path: path, kind: .empty)
+    }
 }
 
 public struct UIViewControllerRepresentableContext<Representable: UIViewControllerRepresentable> {
