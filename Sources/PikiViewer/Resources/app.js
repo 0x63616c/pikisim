@@ -1594,9 +1594,8 @@
         </div>
         <button id="btnCaptureIOSSim" class="compare-btn primary" type="button">Capture iOS Sim</button>
         <button id="btnToggleLiveSync" class="compare-btn ${state.compare.liveSync ? 'primary' : ''}" type="button" title="Auto-refresh Apple iOS Simulator every 1.2s">${state.compare.liveSync ? '● Live Sync' : 'Live Sync'}</button>
-        <button id="btnUploadRefPNG" class="compare-btn" type="button">Load PNG…</button>
         <div class="compare-metrics" data-compare-metrics>
-          ${hasRef ? '<span class="mono">Computing diff…</span>' : '<span class="mono">Drop a reference PNG or capture iOS Sim</span>'}
+          ${hasRef ? '<span class="mono">Computing diff…</span>' : '<span class="mono">Capture iOS Sim to compute diff</span>'}
         </div>
       </div>
       ${state.compare.statusText ? `<div class="compare-status-banner ${state.compare.statusIsError ? 'error' : ''}">${escapeHtml(state.compare.statusText)}</div>` : ''}
@@ -1606,8 +1605,8 @@
       ? `<img data-compare-ref-img src="${state.compare.refDataUrl}" alt="${escapeHtml(state.compare.refLabel)}" />`
       : `<div class="compare-dropzone">
            <strong>No reference capture yet</strong>
-           <p>Click <b>Capture iOS Sim</b> to grab a live frame from Xcode Simulator, or drop any PNG screenshot here.</p>
-           <button id="btnDropzoneUpload" class="compare-btn" type="button">Choose PNG…</button>
+           <p>Click <b>Capture iOS Sim</b> to grab a live frame from Xcode Simulator.</p>
+           <button id="btnDropzoneCapture" class="compare-btn primary" type="button">Capture iOS Sim</button>
          </div>`;
 
     let stageHtml = '';
@@ -1687,10 +1686,8 @@
     if ($capBtn) $capBtn.addEventListener('click', () => captureFromIOSSimulator());
     const $syncBtn = document.getElementById('btnToggleLiveSync');
     if ($syncBtn) $syncBtn.addEventListener('click', toggleCompareLiveSync);
-    const $upBtn = document.getElementById('btnUploadRefPNG');
-    if ($upBtn) $upBtn.addEventListener('click', () => $compareFileInput.click());
-    const $dzBtn = document.getElementById('btnDropzoneUpload');
-    if ($dzBtn) $dzBtn.addEventListener('click', () => $compareFileInput.click());
+    const $dzCapBtn = document.getElementById('btnDropzoneCapture');
+    if ($dzCapBtn) $dzCapBtn.addEventListener('click', () => captureFromIOSSimulator());
 
     // Make the Piki screen interactive in Side-by-Side mode!
     if (state.compare.mode === 'side-by-side') {

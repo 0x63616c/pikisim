@@ -596,9 +596,51 @@ public final class PikiViewerServer: @unchecked Sendable {
         #endif
     }
 
+    private func preferredBootedIOSSimulatorUDID() -> String? {
+        #if os(macOS)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        proc.arguments = ["simctl", "list", "devices", "booted", "-j"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let devicesByRuntime = root["devices"] as? [String: [[String: Any]]]
+            else { return nil }
+            var firstBooted: String?
+            for (_, list) in devicesByRuntime {
+                for dev in list {
+                    guard let state = dev["state"] as? String, state == "Booted",
+                          let udid = dev["udid"] as? String else { continue }
+                    let name = (dev["name"] as? String) ?? ""
+                    if name.lowercased().contains("piki compare") {
+                        return udid
+                    }
+                    if firstBooted == nil { firstBooted = udid }
+                }
+            }
+            return firstBooted
+        } catch {
+            return nil
+        }
+        #else
+        return nil
+        #endif
+    }
+
     private func captureAppleIOSSimulatorScreenshot(udid: String?) -> HTTPResponse {
         #if os(macOS)
-        let target = (udid?.isEmpty == false) ? udid! : "booted"
+        let target: String
+        if let udid, !udid.isEmpty {
+            target = udid
+        } else {
+            target = preferredBootedIOSSimulatorUDID() ?? "booted"
+        }
         // Validate UDID/target to prevent flag injection
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
         guard target.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
