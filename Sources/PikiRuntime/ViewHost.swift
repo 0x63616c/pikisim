@@ -2160,26 +2160,25 @@ public final class ViewHost: @unchecked Sendable {
         let isLandscape = device.width > device.height
         let showDynamicIslandBar = device.hasDynamicIsland && !isLandscape
 
-        // Match real iOS status bar geometry:
-        // On Dynamic Island iPhones (402pt wide), "9:41" is centered in the left ear (midX ≈ 72.5pt, y ≈ 22pt)
-        // and signal + Wi-Fi + battery sit in the right ear (rightMargin ≈ 35pt, y ≈ 25.5pt).
+        // Match real iOS status bar geometry (measured on iPhone 17 Pro @3x):
+        // "9:41" (x=56.67..88.67, y=26.33..39.00), signal (x=288.00..307.33), Wi-Fi (x=313.67..332.00), battery (x=339.00..366.67).
         let statusY = showDynamicIslandBar ? 22.0 : 4.0
         let leftEarWidth = showDynamicIslandBar ? max(90.0, (device.width - 126.0) / 2.0) : 80.0
         let leftInset = (device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.leading + 8.0) : 20.0
         let rightInset = showDynamicIslandBar
-            ? 35.0
+            ? 35.33
             : ((device.hasDynamicIsland && isLandscape) ? max(24.0, device.safeArea.trailing + 8.0) : 24.0)
 
         commands.append(.text(
             rect: PikiRect(
-                x: showDynamicIslandBar ? 6.0 : leftInset,
+                x: showDynamicIslandBar ? 6.33 : leftInset,
                 y: statusY,
                 width: showDynamicIslandBar ? (leftEarWidth - 4.0) : 64.0,
                 height: 21.0
             ),
             text: "9:41",
             fontFamily: nil,
-            fontSize: showDynamicIslandBar ? 16.5 : 15.0,
+            fontSize: showDynamicIslandBar ? 17.0 : 15.0,
             weight: .semibold,
             italic: false,
             color: fg,
@@ -2189,31 +2188,28 @@ public final class ViewHost: @unchecked Sendable {
 
         // Right-side status indicators (signal bars, Wi-Fi, battery)
         let rightEdge = device.width - rightInset
-        let iconY = showDynamicIslandBar ? 26.0 : (statusY + 3.0)
+        let iconBottomY = showDynamicIslandBar ? 38.67 : (statusY + 16.0)
 
-        // Battery body + cap + fill (iOS 27×13pt proportions)
-        let batW: Double = 27.0
+        // Solid 100% iOS battery pill + terminal nub (25.0×13.0pt body + 2.0×5.0pt cap)
+        let batBodyW: Double = 25.0
         let batH: Double = 13.0
-        let batX = rightEdge - batW
-        commands.append(.strokeRect(
-            rect: PikiRect(x: batX, y: iconY, width: batW - 2.5, height: batH),
-            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.42),
-            lineWidth: 1.2,
-            cornerRadius: 3.5
-        ))
+        let batX = rightEdge - batBodyW - 2.67
+        let batY = showDynamicIslandBar ? 26.33 : (iconBottomY - batH)
         commands.append(.fillRect(
-            rect: PikiRect(x: batX + 2.0, y: iconY + 2.0, width: batW - 6.5, height: batH - 4.0),
+            rect: PikiRect(x: batX, y: batY, width: batBodyW, height: batH),
             color: fg,
-            cornerRadius: 1.8
+            cornerRadius: 4.33
         ))
         commands.append(.fillRect(
-            rect: PikiRect(x: batX + batW - 1.5, y: iconY + 4.5, width: 1.8, height: 4.0),
-            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.48),
-            cornerRadius: 0.9
+            rect: PikiRect(x: batX + batBodyW + 0.67, y: batY + 4.0, width: 2.0, height: 5.0),
+            color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.90),
+            cornerRadius: 1.0
         ))
 
         // Wi-Fi / Offline indicator
-        let wifiX = batX - 22.0
+        let wifiW: Double = 18.33
+        let wifiH: Double = 13.33
+        let wifiX = batX - 7.0 - wifiW
         if isOffline {
             commands.append(.text(
                 rect: PikiRect(x: wifiX - 28, y: statusY, width: 44, height: 18),
@@ -2227,20 +2223,21 @@ public final class ViewHost: @unchecked Sendable {
                 lineLimit: 1
             ))
         } else {
-            // Crisp iOS cellular signal bars (4 ascending bars)
-            let sigStartX = wifiX - 24.0
+            // Crisp iOS cellular signal bars (4 ascending rounded pills, w=3.33, stride=5.333, bottom=38.67)
+            let barHeights: [Double] = [6.33, 8.33, 10.67, 13.0]
+            let sigStartX = wifiX - 6.33 - 19.33
             for i in 0..<4 {
-                let barH = Double(4.5 + Double(i) * 2.5)
-                let barX = sigStartX + Double(i) * 4.8
+                let barH = barHeights[i]
+                let barX = sigStartX + Double(i) * 5.333
                 commands.append(.fillRect(
-                    rect: PikiRect(x: barX, y: iconY + batH - barH, width: 3.2, height: barH),
+                    rect: PikiRect(x: barX, y: iconBottomY - barH, width: 3.33, height: barH),
                     color: fg,
-                    cornerRadius: 1.2
+                    cornerRadius: 1.67
                 ))
             }
-            // Curved iOS Wi-Fi symbol
+            // Curved iOS Wi-Fi symbol (exact 22:16 viewBox matching 18.33×13.33pt)
             commands.append(.image(
-                rect: PikiRect(x: wifiX - 1.0, y: iconY - 0.5, width: 17.5, height: 14.0),
+                rect: PikiRect(x: wifiX, y: showDynamicIslandBar ? 25.67 : (iconBottomY - wifiH), width: wifiW, height: wifiH),
                 assetName: "sf:wifi",
                 base64PNG: nil,
                 contentMode: "aspectFit",

@@ -781,32 +781,49 @@ private struct RasterCanvas {
             let lineTop = startY + Double(lineIndex) * layout.lineHeight
             let baselineY = lineTop + layout.ascent
 
+            let emboldenX: Int
+            let emboldenY: Int
+            if let font {
+                let wantsBold = (weight == .semibold || weight == .bold || weight == .heavy || weight == .black)
+                let pathLower = (font.path as NSString).lastPathComponent.lowercased()
+                let alreadyBold = pathLower.contains("bold") || pathLower.contains("semibold") || pathLower.contains("heavy") || pathLower.contains("black")
+                if wantsBold && !alreadyBold {
+                    let ratioX: Float = (weight == .semibold) ? 0.045 : 0.060
+                    let ratioY: Float = (weight == .semibold) ? 0.025 : 0.036
+                    emboldenX = max(1, Int((pxFontSizeF * ratioX).rounded()))
+                    emboldenY = max(1, Int((pxFontSizeF * ratioY).rounded()))
+                } else {
+                    emboldenX = 0
+                    emboldenY = 0
+                }
+            } else {
+                emboldenX = 0
+                emboldenY = 0
+            }
+
+            let emboldenAdvance = Double(emboldenX) * 1.08
+            let extraLineW = emboldenX > 0
+                ? Double(max(0, line.text.unicodeScalars.count - 1)) * emboldenAdvance + Double(emboldenX)
+                : 0.0
+            let effectiveWidth = line.width + extraLineW
+
             let lineX: Double
             switch alignment {
             case .leading:
                 lineX = rx
             case .center:
-                lineX = rw > 0 ? rx + (rw - line.width) * 0.5 : rx
+                lineX = rw > 0 ? rx + (rw - effectiveWidth) * 0.5 : rx
             case .trailing:
-                lineX = rw > 0 ? rx + (rw - line.width) : rx
+                lineX = rw > 0 ? rx + (rw - effectiveWidth) : rx
             }
 
             if let font {
-                let wantsBold = (weight == .semibold || weight == .bold || weight == .heavy || weight == .black)
-                let pathLower = (font.path as NSString).lastPathComponent.lowercased()
-                let alreadyBold = pathLower.contains("bold") || pathLower.contains("semibold") || pathLower.contains("heavy") || pathLower.contains("black")
-                let emboldenPx: Int
-                if wantsBold && !alreadyBold {
-                    let ratio: Float = (weight == .semibold) ? 0.032 : 0.044
-                    emboldenPx = max(1, Int((pxFontSizeF * ratio).rounded()))
-                } else {
-                    emboldenPx = 0
-                }
                 renderTrueTypeLine(
                     line.text,
                     font: font,
                     pixelHeight: pxFontSizeF,
-                    emboldenPx: emboldenPx,
+                    emboldenX: emboldenX,
+                    emboldenY: emboldenY,
                     startX: lineX,
                     baselineY: baselineY,
                     sr: sr,
@@ -835,7 +852,8 @@ private struct RasterCanvas {
         _ lineText: String,
         font: LoadedFont,
         pixelHeight: Float,
-        emboldenPx: Int = 0,
+        emboldenX: Int = 0,
+        emboldenY: Int = 0,
         startX: Double,
         baselineY: Double,
         sr: Float,
@@ -869,30 +887,43 @@ private struct RasterCanvas {
                 defer { piki_free(bitmap) }
                 let w = Int(gw)
                 let h = Int(gh)
-                let dilatedW = w + emboldenPx
+                let dilatedW = w + emboldenX
+                let dilatedH = h + emboldenY
                 let dstX0 = Int(penX.rounded()) + Int(xoff)
-                let dstY0 = baseYInt + Int(yoff)
+                // Optically center ":" vertically between digits (matching SF Pro OpenType `case` feature for times like "9:41")
+                let isDigitCenteredColon: Bool = {
+                    guard cp == 58, i > 0, i + 1 < scalars.count else { return false }
+                    let prev = scalars[i - 1].value
+                    let next = scalars[i + 1].value
+                    return (prev >= 48 && prev <= 57) && (next >= 48 && next <= 57)
+                }()
+                let opticalYShift = isDigitCenteredColon ? Int((Double(pixelHeight) * 0.118).rounded()) : 0
+                let dstY0 = baseYInt + Int(yoff) - (emboldenY / 2) - opticalYShift
 
                 let minGX = max(0, clipMinX - dstX0)
                 let maxGX = min(dilatedW, clipMaxX - dstX0)
                 let minGY = max(0, clipMinY - dstY0)
-                let maxGY = min(h, clipMaxY - dstY0)
+                let maxGY = min(dilatedH, clipMaxY - dstY0)
 
                 if minGX < maxGX && minGY < maxGY {
                     for gy in minGY..<maxGY {
                         let py = dstY0 + gy
-                        let rowOffset = gy * w
                         for gx in minGX..<maxGX {
                             var alphaByte: UInt8 = 0
-                            if emboldenPx == 0 {
-                                alphaByte = bitmap[rowOffset + gx]
+                            if emboldenX == 0 && emboldenY == 0 {
+                                alphaByte = bitmap[gy * w + gx]
                             } else {
-                                let lo = max(0, gx - emboldenPx)
-                                let hi = min(w - 1, gx)
-                                if lo <= hi {
-                                    for sx in lo...hi {
-                                        let a = bitmap[rowOffset + sx]
-                                        if a > alphaByte { alphaByte = a }
+                                let loX = max(0, gx - emboldenX)
+                                let hiX = min(w - 1, gx)
+                                let loY = max(0, gy - emboldenY)
+                                let hiY = min(h - 1, gy)
+                                if loX <= hiX && loY <= hiY {
+                                    for sy in loY...hiY {
+                                        let row = sy * w
+                                        for sx in loX...hiX {
+                                            let a = bitmap[row + sx]
+                                            if a > alphaByte { alphaByte = a }
+                                        }
                                     }
                                 }
                             }
@@ -910,7 +941,7 @@ private struct RasterCanvas {
             }
 
             let adv = font.measureCodepoint(cp, next: nextCP, pixelHeight: pixelHeight)
-            penX += Double(adv) + Double(emboldenPx) * 0.45
+            penX += Double(adv) + Double(emboldenX) * 1.08
         }
     }
 
@@ -1527,10 +1558,10 @@ private struct RasterCanvas {
             """
         case "slider.horizontal.3":
             return """
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="3" y1="6.5" x2="7.2" y2="6.5"/><circle cx="9.6" cy="6.5" r="2.3"/><line x1="12" y1="6.5" x2="21" y2="6.5"/>
-              <line x1="3" y1="12" x2="12.2" y2="12"/><circle cx="14.6" cy="12" r="2.3"/><line x1="17" y1="12" x2="21" y2="12"/>
-              <line x1="3" y1="17.5" x2="7.7" y2="17.5"/><circle cx="10.1" cy="17.5" r="2.3"/><line x1="12.5" y1="17.5" x2="21" y2="17.5"/>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3.1" y1="6.4" x2="13.0" y2="6.4"/><circle cx="15.1" cy="6.4" r="2.05"/><line x1="17.2" y1="6.4" x2="20.9" y2="6.4"/>
+              <line x1="3.1" y1="12.0" x2="6.8" y2="12.0"/><circle cx="8.9" cy="12.0" r="2.05"/><line x1="11.0" y1="12.0" x2="20.9" y2="12.0"/>
+              <line x1="3.1" y1="17.6" x2="13.0" y2="17.6"/><circle cx="15.1" cy="17.6" r="2.05"/><line x1="17.2" y1="17.6" x2="20.9" y2="17.6"/>
             </svg>
             """
         case "line.3.horizontal.decrease", "line.3.horizontal.decrease.circle":
@@ -1727,10 +1758,10 @@ private struct RasterCanvas {
             """
         case "wifi":
             return """
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 20" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round">
-              <path d="M2.2 7.6 C7.6 2.4 16.4 2.4 21.8 7.6"/>
-              <path d="M5.8 11.8 C9.2 8.5 14.8 8.5 18.2 11.8"/>
-              <circle cx="12" cy="16.2" r="2.0" fill="#000" stroke="none"/>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 16" fill="none" stroke="#000" stroke-width="2.75" stroke-linecap="round">
+              <path d="M1.6 5.2 C6.8 0.1 15.2 0.1 20.4 5.2"/>
+              <path d="M5.0 8.8 C8.3 5.5 13.7 5.5 17.0 8.8"/>
+              <path d="M8.3 12.6 C9.8 11.1 12.2 11.1 13.7 12.6 L11.5 15.1 C11.2 15.4 10.8 15.4 10.5 15.1 Z" fill="#000" stroke="#000" stroke-width="1.15" stroke-linejoin="round"/>
             </svg>
             """
         default:

@@ -1947,7 +1947,7 @@ a {
 
 .compare-curtain {
   position: relative;
-  cursor: ew-resize;
+  cursor: pointer;
 }
 
 .compare-curtain-ref {
@@ -1984,6 +1984,32 @@ a {
   align-items: center;
   justify-content: center;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+
+.compare-tap-pulse {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid rgba(59, 130, 246, 0.92);
+  background: rgba(59, 130, 246, 0.24);
+  transform: translate(-50%, -50%) scale(0.45);
+  pointer-events: none;
+  z-index: 8;
+  animation: compareTapPulse 460ms ease-out forwards;
+}
+
+@keyframes compareTapPulse {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.65);
+  }
 }
 
 .compare-corner-pill {

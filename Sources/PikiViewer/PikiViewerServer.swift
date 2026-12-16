@@ -347,6 +347,10 @@ public final class PikiViewerServer: @unchecked Sendable {
             return captureAppleIOSSimulatorScreenshot(udid: udid)
         }
 
+        if request.method == "POST" && request.path == "/api/ios-sims/tap" {
+            return tapAppleIOSSimulator(body: request.body)
+        }
+
         // /api/sim/:id/(state|screenshot.png|action)
         let components = request.path.split(separator: "/").map(String.init)
         if components.count == 4 && components[0] == "api" && components[1] == "sim" {
@@ -675,6 +679,84 @@ public final class PikiViewerServer: @unchecked Sendable {
         }
         #else
         return .error(501, "Not Implemented", message: "Capturing from Apple iOS Simulator requires macOS with Xcode installed.")
+        #endif
+    }
+
+    private struct AppleSimTapRequest: Codable {
+        let x: Double
+        let y: Double
+        let udid: String?
+    }
+
+    private struct AppleSimTapResult: Codable {
+        let ok: Bool
+        let x: Double
+        let y: Double
+        let udid: String
+    }
+
+    private static func resolveAXeExecutablePath() -> String? {
+        #if os(macOS)
+        let candidates = [
+            "/opt/homebrew/bin/axe",
+            "/usr/local/bin/axe",
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in envPath.split(separator: ":") {
+                let candidate = "\(dir)/axe"
+                if FileManager.default.isExecutableFile(atPath: candidate) {
+                    return candidate
+                }
+            }
+        }
+        #endif
+        return nil
+    }
+
+    private func tapAppleIOSSimulator(body: Data) -> HTTPResponse {
+        #if os(macOS)
+        guard let req = try? JSONDecoder().decode(AppleSimTapRequest.self, from: body) else {
+            return .error(400, "Bad Request", message: "Invalid JSON payload. Expected {\"x\": number, \"y\": number}.")
+        }
+        guard req.x.isFinite, req.y.isFinite, req.x >= 0, req.y >= 0, req.x <= 4000, req.y <= 4000 else {
+            return .error(400, "Bad Request", message: "Tap coordinates out of range.")
+        }
+        guard let axePath = Self.resolveAXeExecutablePath() else {
+            return .error(501, "Not Implemented", message: "AXe CLI not found. Install it with: brew install cameroncooke/axe/axe")
+        }
+        guard let target = (req.udid?.isEmpty == false ? req.udid : preferredBootedIOSSimulatorUDID()) else {
+            return .error(409, "Conflict", message: "No booted iOS Simulator found.")
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+        guard target.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            return .error(400, "Bad Request", message: "Invalid iOS Simulator target '\(target)'")
+        }
+
+        let rx = (req.x * 10).rounded() / 10
+        let ry = (req.y * 10).rounded() / 10
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: axePath)
+        proc.arguments = ["tap", "-x", String(format: "%.1f", rx), "-y", String(format: "%.1f", ry), "--udid", target]
+        let errPipe = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else {
+                let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "axe tap failed"
+                return .error(502, "Bad Gateway", message: errMsg.isEmpty ? "axe tap failed" : errMsg)
+            }
+            return .json(AppleSimTapResult(ok: true, x: rx, y: ry, udid: target))
+        } catch {
+            return .error(500, "Internal Server Error", message: error.localizedDescription)
+        }
+        #else
+        return .error(501, "Not Implemented", message: "Tapping Apple iOS Simulator requires macOS.")
         #endif
     }
 

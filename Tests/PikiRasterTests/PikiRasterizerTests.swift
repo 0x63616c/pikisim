@@ -367,4 +367,60 @@ final class PikiRasterizerTests: XCTestCase {
         XCTAssertEqual(topRegion?.similarityPercent, 100.0)
         XCTAssertLessThan(bottomRegion?.similarityPercent ?? 100.0, 90.0)
     }
+
+    func testSliderHorizontal3OrientationAndWifiAndSemiboldTime() {
+        let rasterizer = PikiRasterizer()
+        let dlSlider = DisplayList(
+            width: 48,
+            height: 48,
+            scale: 2.0,
+            colorScheme: .dark,
+            revision: 1,
+            commands: [
+                .fillRect(rect: PikiRect(x: 0, y: 0, width: 48, height: 48), color: .black, cornerRadius: 0),
+                .image(rect: PikiRect(x: 0, y: 0, width: 48, height: 48), assetName: "sf:slider.horizontal.3", base64PNG: nil, contentMode: "aspectFit", tintColor: .white),
+            ]
+        )
+        let sliderImg = rasterizer.renderRGBA(displayList: dlSlider, scaleOverride: 2.0)
+        // Top row (y ~ 26px in 96px canvas) should have its circular knob on the right half (more vertical ink height around x~60 vs x~36)
+        func colInk(pixels: [UInt8], width: Int, xRange: Range<Int>, yRange: Range<Int>) -> Int {
+            var count = 0
+            for y in yRange {
+                for x in xRange {
+                    let i = (y * width + x) * 4
+                    if pixels[i] > 120 { count += 1 }
+                }
+            }
+            return count
+        }
+        let topRightInk = colInk(pixels: sliderImg.pixels, width: sliderImg.width, xRange: 52..<70, yRange: 16..<36)
+        let topLeftInk = colInk(pixels: sliderImg.pixels, width: sliderImg.width, xRange: 26..<44, yRange: 16..<36)
+        XCTAssertGreaterThan(topRightInk, topLeftInk, "slider.horizontal.3 top knob must sit on the right half")
+
+        let midLeftInk = colInk(pixels: sliderImg.pixels, width: sliderImg.width, xRange: 26..<44, yRange: 38..<58)
+        let midRightInk = colInk(pixels: sliderImg.pixels, width: sliderImg.width, xRange: 52..<70, yRange: 38..<58)
+        XCTAssertGreaterThan(midLeftInk, midRightInk, "slider.horizontal.3 middle knob must sit on the left half")
+
+        // Semibold "9:41" must render thicker (more lit pixels) than regular "9:41"
+        func litPixels(weight: FontWeightName) -> Int {
+            let dl = DisplayList(
+                width: 80,
+                height: 30,
+                scale: 2.0,
+                colorScheme: .dark,
+                revision: 1,
+                commands: [
+                    .fillRect(rect: PikiRect(x: 0, y: 0, width: 80, height: 30), color: .black, cornerRadius: 0),
+                    .text(rect: PikiRect(x: 0, y: 0, width: 80, height: 30), text: "9:41", fontFamily: nil, fontSize: 17, weight: weight, italic: false, color: .white, alignment: .center, lineLimit: 1),
+                ]
+            )
+            let img = rasterizer.renderRGBA(displayList: dl, scaleOverride: 2.0)
+            var sum = 0
+            for i in stride(from: 0, to: img.pixels.count, by: 4) {
+                sum += Int(img.pixels[i])
+            }
+            return sum
+        }
+        XCTAssertGreaterThan(litPixels(weight: .semibold), litPixels(weight: .regular))
+    }
 }

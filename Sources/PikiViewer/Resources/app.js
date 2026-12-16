@@ -34,14 +34,32 @@
   const paramView = urlParams.get('view');
   const paramTab = urlParams.get('tab');
   const paramTheme = urlParams.get('theme');
+  const paramCompareMode = urlParams.get('mode') || urlParams.get('compare');
+  const paramWipe = parseFloat(urlParams.get('wipe') ?? urlParams.get('curtain') ?? '');
+  const paramLive = urlParams.get('live');
+  const paramSyncTaps = urlParams.get('syncTaps');
+
+  function parseCompareModeParam(raw) {
+    if (!raw) return 'side-by-side';
+    const v = raw.toLowerCase();
+    if (v === 'curtain' || v === 'slider') return 'slider';
+    if (v === 'diff' || v === 'heatmap') return 'diff';
+    return 'side-by-side';
+  }
+
+  function compareModeToParam(mode) {
+    if (mode === 'slider') return 'curtain';
+    if (mode === 'diff') return 'diff';
+    return 'side';
+  }
 
   const state = {
     sims: [],
     selectedSimId: paramSim || INITIAL_FOCUSED_SIM,
     viewMode: paramView === 'all' ? 'all' : (paramView === 'compare' ? 'compare' : 'single'), // 'single' | 'all' | 'compare'
     compare: {
-      mode: 'side-by-side', // 'side-by-side' | 'slider' | 'diff'
-      wipePercent: 50,
+      mode: parseCompareModeParam(paramCompareMode), // 'side-by-side' | 'slider' | 'diff'
+      wipePercent: Number.isFinite(paramWipe) ? Math.max(0, Math.min(100, paramWipe)) : 50,
       refDataUrl: null,
       refImage: null,
       refLabel: 'iOS Simulator',
@@ -49,8 +67,9 @@
       statusIsError: false,
       metrics: null,
       autoTried: false,
-      liveSync: false,
+      liveSync: paramLive === '1' || paramLive === 'true',
       liveSyncTimer: null,
+      syncTaps: paramSyncTaps !== '0' && paramSyncTaps !== 'false',
       captureInFlight: false,
     },
     inspectorOpen: true,
@@ -110,6 +129,65 @@
     );
   }
   applyTheme(state.theme);
+  function syncUrlState() {
+    try {
+      const url = new URL(window.location.href);
+      const params = url.searchParams;
+
+      if (state.viewMode && state.viewMode !== 'single') {
+        params.set('view', state.viewMode);
+      } else {
+        params.delete('view');
+      }
+
+      if (state.viewMode === 'compare') {
+        params.set('mode', compareModeToParam(state.compare.mode));
+        if (state.compare.mode === 'slider' && Math.round(state.compare.wipePercent) !== 50) {
+          params.set('wipe', String(Math.round(state.compare.wipePercent)));
+        } else {
+          params.delete('wipe');
+        }
+        if (state.compare.liveSync) {
+          params.set('live', '1');
+        } else {
+          params.delete('live');
+        }
+        if (!state.compare.syncTaps) {
+          params.set('syncTaps', '0');
+        } else {
+          params.delete('syncTaps');
+        }
+      } else {
+        params.delete('mode');
+        params.delete('compare');
+        params.delete('wipe');
+        params.delete('curtain');
+        params.delete('live');
+        params.delete('syncTaps');
+      }
+
+      if (state.inspectorTab && state.inspectorTab !== 'tree') {
+        params.set('tab', state.inspectorTab);
+      } else {
+        params.delete('tab');
+      }
+
+      if (state.selectedSimId && (state.sims.length > 1 || paramSim)) {
+        params.set('sim', state.selectedSimId);
+      } else if (!paramSim) {
+        params.delete('sim');
+      }
+
+      const nextSearch = params.toString();
+      const nextUrl = url.pathname + (nextSearch ? `?${nextSearch}` : '') + url.hash;
+      if (nextUrl !== window.location.pathname + window.location.search + window.location.hash) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+    } catch (_) {
+      // Ignore history API errors in restricted contexts
+    }
+  }
+
   function applyViewMode(mode) {
     state.viewMode = mode;
     $btnViewSingle.classList.toggle('active', mode === 'single');
@@ -120,14 +198,17 @@
     $compareWorkspace.hidden = mode !== 'compare';
     if (mode === 'compare') {
       renderCompareWorkspace();
-      if (!state.compare.refDataUrl && !state.compare.autoTried) {
+      if (state.compare.liveSync && !state.compare.liveSyncTimer) {
+        startCompareLiveSyncLoop();
+      } else if (!state.compare.refDataUrl && !state.compare.autoTried) {
         state.compare.autoTried = true;
         captureFromIOSSimulator({ silent: true });
       }
     } else {
-      stopCompareLiveSync();
+      stopCompareLiveSync({ keepFlag: false });
       renderStage();
     }
+    syncUrlState();
   }
   applyViewMode(state.viewMode);
   $tabButtons.forEach(btn => {
@@ -177,6 +258,7 @@
         b.classList.toggle('active', active);
         b.setAttribute('aria-selected', String(active));
       });
+      syncUrlState();
       renderInspector({ animate: true });
     });
   });
@@ -477,6 +559,7 @@
         state.selectedSimId = btn.dataset.simId;
         state.selectedNodeRef = null;
         state.hoveredNode = null;
+        syncUrlState();
         renderSwitcher();
         renderStage();
         renderInspector({ animate: true });
@@ -1333,22 +1416,17 @@
   // PeachSim-Style Compare Workspace (iOS Simulator vs Piki)
   // =========================================================================
 
-  function stopCompareLiveSync() {
-    state.compare.liveSync = false;
+  function stopCompareLiveSync({ keepFlag = false } = {}) {
+    if (!keepFlag) state.compare.liveSync = false;
     if (state.compare.liveSyncTimer) {
       clearInterval(state.compare.liveSyncTimer);
       state.compare.liveSyncTimer = null;
     }
   }
 
-  function toggleCompareLiveSync() {
-    if (state.compare.liveSync) {
-      stopCompareLiveSync();
-      renderCompareWorkspace();
-      return;
-    }
+  function startCompareLiveSyncLoop() {
+    stopCompareLiveSync({ keepFlag: true });
     state.compare.liveSync = true;
-    renderCompareWorkspace();
     captureFromIOSSimulator({ silent: true });
     state.compare.liveSyncTimer = setInterval(() => {
       if (state.viewMode !== 'compare') {
@@ -1357,6 +1435,95 @@
       }
       captureFromIOSSimulator({ silent: true });
     }, 1200);
+  }
+
+  function toggleCompareLiveSync() {
+    if (state.compare.liveSync) {
+      stopCompareLiveSync();
+      syncUrlState();
+      renderCompareWorkspace();
+      return;
+    }
+    state.compare.liveSync = true;
+    syncUrlState();
+    renderCompareWorkspace();
+    startCompareLiveSyncLoop();
+  }
+
+  function toggleCompareSyncTaps() {
+    state.compare.syncTaps = !state.compare.syncTaps;
+    syncUrlState();
+    renderCompareWorkspace();
+  }
+
+  function showCompareTapPulse(containerEl, pctX, pctY) {
+    if (!containerEl) return;
+    const dot = document.createElement('span');
+    dot.className = 'compare-tap-pulse';
+    dot.style.left = `${pctX}%`;
+    dot.style.top = `${pctY}%`;
+    containerEl.appendChild(dot);
+    setTimeout(() => dot.remove(), 480);
+  }
+
+  async function tapIOSSimulator(ptX, ptY) {
+    try {
+      const res = await fetch('/api/ios-sims/tap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          x: Math.round(ptX * 10) / 10,
+          y: Math.round(ptY * 10) / 10,
+        }),
+      });
+      if (!res.ok) {
+        let msg = `iOS Sim tap failed (HTTP ${res.status})`;
+        try {
+          const j = await res.json();
+          if (j && j.error) msg = j.error;
+        } catch {}
+        state.compare.statusText = msg;
+        state.compare.statusIsError = true;
+        renderCompareWorkspace();
+        return;
+      }
+      if (state.compare.statusIsError) {
+        state.compare.statusText = '';
+        state.compare.statusIsError = false;
+      }
+      // Refresh iOS Simulator frame after tap settles (quick + post-animation)
+      setTimeout(() => captureFromIOSSimulator({ silent: true }), 260);
+      setTimeout(() => captureFromIOSSimulator({ silent: true }), 720);
+    } catch (_) {
+      // Ignore transient network errors
+    }
+  }
+
+  function forwardCompareTap({ simId, device, clientX, clientY, boxEl, side }) {
+    const rect = boxEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const relY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const ptX = Math.round(relX * device.width * 10) / 10;
+    const ptY = Math.round(relY * device.height * 10) / 10;
+    const pctX = relX * 100;
+    const pctY = relY * 100;
+
+    const tapPiki = state.compare.syncTaps || side === 'piki' || side === 'both';
+    const tapIOS = state.compare.syncTaps || side === 'ios' || side === 'both';
+
+    if (tapPiki) {
+      window.PikiRenderer?.triggerRipple(simId, ptX, ptY, false);
+      sendAction(simId, { tap: { x: ptX, y: ptY } });
+      if (state.compare.mode !== 'side-by-side') {
+        showCompareTapPulse(boxEl, pctX, pctY);
+      }
+    }
+    if (tapIOS) {
+      const refBox = $compareWorkspace.querySelector('[data-compare-ref-box]') || boxEl;
+      showCompareTapPulse(refBox, pctX, pctY);
+      tapIOSSimulator(ptX, ptY);
+    }
   }
 
   function loadCompareReference(dataUrl, label, { softUpdate = false } = {}) {
@@ -1593,6 +1760,7 @@
           <button data-cmp-mode="diff" class="${state.compare.mode === 'diff' ? 'active' : ''}" type="button">Diff Heatmap</button>
         </div>
         <button id="btnCaptureIOSSim" class="compare-btn primary" type="button">Capture iOS Sim</button>
+        <button id="btnToggleSyncTaps" class="compare-btn ${state.compare.syncTaps ? 'primary' : ''}" type="button" title="Forward clicks to both Piki and Apple iOS Simulator">${state.compare.syncTaps ? '● Sync Taps' : 'Sync Taps'}</button>
         <button id="btnToggleLiveSync" class="compare-btn ${state.compare.liveSync ? 'primary' : ''}" type="button" title="Auto-refresh Apple iOS Simulator every 1.2s">${state.compare.liveSync ? '● Live Sync' : 'Live Sync'}</button>
         <div class="compare-metrics" data-compare-metrics>
           ${hasRef ? '<span class="mono">Computing diff…</span>' : '<span class="mono">Capture iOS Sim to compute diff</span>'}
@@ -1618,7 +1786,7 @@
               <span>${escapeHtml(state.compare.refLabel)}</span>
               <span class="compare-panel-badge">Reference</span>
             </div>
-            <div class="compare-frame-box" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+            <div class="compare-frame-box" data-compare-ref-box style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
               ${refBoxContent}
             </div>
           </div>
@@ -1627,7 +1795,7 @@
               <span>Piki · ${escapeHtml(sim.appName || sim.id)}</span>
               <span class="compare-panel-badge mono">${Math.round(device.width)}×${Math.round(device.height)}</span>
             </div>
-            <div class="compare-frame-box" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+            <div class="compare-frame-box" data-compare-piki-box style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
               <canvas data-compare-piki-canvas></canvas>
             </div>
           </div>
@@ -1639,8 +1807,8 @@
         <div class="compare-stage">
           <div class="compare-panel">
             <div class="compare-panel-label">
-              <span>Drag across screen to compare</span>
-              <span class="compare-panel-badge mono">${Math.round(wipe)}%</span>
+              <span>Drag to wipe · Click to tap</span>
+              <span class="compare-panel-badge mono" id="compareWipeBadge">${Math.round(wipe)}%</span>
             </div>
             <div class="compare-frame-box compare-curtain" id="compareCurtain" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
               <canvas data-compare-piki-canvas></canvas>
@@ -1664,7 +1832,7 @@
               <span>Pixel Diff Heatmap</span>
               <span class="compare-panel-badge">Coral = mismatch</span>
             </div>
-            <div class="compare-frame-box" style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
+            <div class="compare-frame-box" data-compare-diff-box style="width:${frameW}px;height:${frameH}px;border-radius:${radius}px;">
               ${hasRef ? '<canvas data-compare-diff-canvas></canvas>' : refBoxContent}
               <canvas data-compare-piki-canvas style="display:none;"></canvas>
             </div>
@@ -1679,32 +1847,73 @@
     $compareWorkspace.querySelectorAll('[data-cmp-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
         state.compare.mode = btn.dataset.cmpMode;
+        syncUrlState();
         renderCompareWorkspace();
       });
     });
     const $capBtn = document.getElementById('btnCaptureIOSSim');
     if ($capBtn) $capBtn.addEventListener('click', () => captureFromIOSSimulator());
+    const $syncTapsBtn = document.getElementById('btnToggleSyncTaps');
+    if ($syncTapsBtn) $syncTapsBtn.addEventListener('click', toggleCompareSyncTaps);
     const $syncBtn = document.getElementById('btnToggleLiveSync');
     if ($syncBtn) $syncBtn.addEventListener('click', toggleCompareLiveSync);
     const $dzCapBtn = document.getElementById('btnDropzoneCapture');
     if ($dzCapBtn) $dzCapBtn.addEventListener('click', () => captureFromIOSSimulator());
 
-    // Make the Piki screen interactive in Side-by-Side mode!
+    // Make both screens interactive in Side-by-Side mode
     if (state.compare.mode === 'side-by-side') {
       const $pikiCanvas = $compareWorkspace.querySelector('[data-compare-piki-canvas]');
-      if ($pikiCanvas) {
+      const $pikiBox = $compareWorkspace.querySelector('[data-compare-piki-box]');
+      if ($pikiCanvas && $pikiBox) {
         $pikiCanvas.style.cursor = 'pointer';
         $pikiCanvas.addEventListener('click', (e) => {
-          const rect = $pikiCanvas.getBoundingClientRect();
-          const ptX = ((e.clientX - rect.left) / rect.width) * device.width;
-          const ptY = ((e.clientY - rect.top) / rect.height) * device.height;
-          window.PikiRenderer?.triggerRipple(sim.id, ptX, ptY, false);
-          sendAction(sim.id, { tap: { x: ptX, y: ptY } });
+          forwardCompareTap({
+            simId: sim.id,
+            device,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            boxEl: $pikiBox,
+            side: 'piki',
+          });
+        });
+      }
+      const $refBox = $compareWorkspace.querySelector('[data-compare-ref-box]');
+      const $refImg = $refBox?.querySelector('[data-compare-ref-img]');
+      if ($refBox && $refImg) {
+        $refImg.style.cursor = 'pointer';
+        $refImg.addEventListener('click', (e) => {
+          forwardCompareTap({
+            simId: sim.id,
+            device,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            boxEl: $refBox,
+            side: 'ios',
+          });
         });
       }
     }
 
-    // Bind interactive curtain slider drag
+    // Make Diff Heatmap interactive too
+    if (state.compare.mode === 'diff') {
+      const $diffBox = $compareWorkspace.querySelector('[data-compare-diff-box]');
+      const $diffCanvas = $diffBox?.querySelector('[data-compare-diff-canvas]');
+      if ($diffBox && $diffCanvas) {
+        $diffCanvas.style.cursor = 'pointer';
+        $diffCanvas.addEventListener('click', (e) => {
+          forwardCompareTap({
+            simId: sim.id,
+            device,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            boxEl: $diffBox,
+            side: 'both',
+          });
+        });
+      }
+    }
+
+    // Bind interactive curtain slider (drag to wipe, click to tap through!)
     const $curtain = document.getElementById('compareCurtain');
     if ($curtain) {
       const updateWipe = (clientX) => {
@@ -1713,21 +1922,61 @@
         state.compare.wipePercent = pct;
         const refLayer = document.getElementById('compareCurtainRef');
         const handle = document.getElementById('compareCurtainHandle');
+        const badge = document.getElementById('compareWipeBadge');
         if (refLayer) refLayer.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
         if (handle) handle.style.left = `${pct}%`;
+        if (badge) badge.textContent = `${Math.round(pct)}%`;
       };
+      let pointerActive = false;
       let dragging = false;
+      let startedOnHandle = false;
+      let downX = 0;
+      let downY = 0;
       $curtain.addEventListener('pointerdown', (e) => {
-        dragging = true;
+        if (e.target.closest('button')) return;
+        pointerActive = true;
+        startedOnHandle = Boolean(e.target.closest('#compareCurtainHandle'));
+        dragging = startedOnHandle;
+        downX = e.clientX;
+        downY = e.clientY;
         $curtain.setPointerCapture(e.pointerId);
-        updateWipe(e.clientX);
+        if (startedOnHandle) {
+          updateWipe(e.clientX);
+        }
       });
       $curtain.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        updateWipe(e.clientX);
+        if (!pointerActive) return;
+        if (!dragging && Math.hypot(e.clientX - downX, e.clientY - downY) > 5) {
+          dragging = true;
+        }
+        if (dragging) {
+          updateWipe(e.clientX);
+        }
       });
-      $curtain.addEventListener('pointerup', () => { dragging = false; });
-      $curtain.addEventListener('pointercancel', () => { dragging = false; });
+      const finishPointer = (e, allowTap) => {
+        if (!pointerActive) return;
+        pointerActive = false;
+        if (dragging) {
+          dragging = false;
+          syncUrlState();
+          return;
+        }
+        if (allowTap && !startedOnHandle) {
+          const rect = $curtain.getBoundingClientRect();
+          const relPct = ((e.clientX - rect.left) / rect.width) * 100;
+          const side = relPct < state.compare.wipePercent ? 'ios' : 'piki';
+          forwardCompareTap({
+            simId: sim.id,
+            device,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            boxEl: $curtain,
+            side,
+          });
+        }
+      };
+      $curtain.addEventListener('pointerup', (e) => finishPointer(e, true));
+      $curtain.addEventListener('pointercancel', (e) => finishPointer(e, false));
     }
 
     syncComparePikiCanvas();
