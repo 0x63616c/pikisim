@@ -821,7 +821,8 @@ public final class LayoutEngine: @unchecked Sendable {
                 switch chosen {
                 case .height(let h):
                     isPartialDetent = true
-                    targetH = min(maxSheetH, max(80.0, (h + 34.0) * floatingScale))
+                    // iOS adds the device's bottom safe area to `.height(h)` partial sheet detents
+                    targetH = min(maxSheetH, max(80.0, h + max(24.0, bottomSafe - 1.5)))
                 case .fraction(let f):
                     isPartialDetent = f < 0.92
                     targetH = min(maxSheetH, max(80.0, rect.height * f))
@@ -1607,6 +1608,16 @@ public final class LayoutEngine: @unchecked Sendable {
             var scaledFont = font
             scaledFont.size = font.size * scale
             node.kind = .text(content: value, font: scaledFont, color: color, alignment: alignment, lineLimit: lineLimit)
+        }
+        switch node.kind {
+        case .background(_, let bg):
+            scaleSubtreeFrames(bg, originX: originX, originY: originY, scale: scale)
+        case .overlay(_, let ov):
+            scaleSubtreeFrames(ov, originX: originX, originY: originY, scale: scale)
+        case .safeAreaInset(_, _, _, let inset):
+            scaleSubtreeFrames(inset, originX: originX, originY: originY, scale: scale)
+        default:
+            break
         }
         for child in node.children {
             scaleSubtreeFrames(child, originX: originX, originY: originY, scale: scale)
