@@ -4,15 +4,25 @@
   const INITIAL_FOCUSED_SIM = window.__PIKI_INITIAL_FOCUSED_SIM__ ?? null;
 
   const DEVICE_PRESETS = [
-    { id: 'iphone-18-pro', name: 'iPhone 18 Pro' },
-    { id: 'iphone-17-pro', name: 'iPhone 17 Pro' },
-    { id: 'iphone-16-pro', name: 'iPhone 16 Pro' },
-    { id: 'iphone-16', name: 'iPhone 16' },
-    { id: 'iphone-se', name: 'iPhone SE' },
-    { id: 'iphone-duo-outside', name: 'iPhone Duo (Outside)' },
-    { id: 'iphone-duo-inside', name: 'iPhone Duo (Inside)' },
-    { id: 'ipad-pro-13', name: 'iPad Pro 13"' },
+    { id: 'iphone-18-pro', name: 'iPhone 18 Pro', dims: '402×874', kind: 'phone', group: 'iphone' },
+    { id: 'iphone-17-pro', name: 'iPhone 17 Pro', dims: '402×874', kind: 'phone', group: 'iphone' },
+    { id: 'iphone-16-pro', name: 'iPhone 16 Pro', dims: '402×874', kind: 'phone', group: 'iphone' },
+    { id: 'iphone-16', name: 'iPhone 16', dims: '393×852', kind: 'phone', group: 'iphone' },
+    { id: 'iphone-se', name: 'iPhone SE', dims: '375×667', kind: 'phone', group: 'iphone' },
+    { id: 'iphone-duo-outside', name: 'iPhone Duo (Outside)', dims: '466×678', kind: 'fold', group: 'duo' },
+    { id: 'iphone-duo-inside', name: 'iPhone Duo (Inside)', dims: '951×669', kind: 'fold', group: 'duo' },
+    { id: 'ipad-pro-13', name: 'iPad Pro 13"', dims: '1032×1376', kind: 'tablet', group: 'ipad' },
   ];
+
+  function deviceKindIcon(kind) {
+    if (kind === 'tablet') {
+      return `<svg class="dropdown-kind-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
+    }
+    if (kind === 'fold') {
+      return `<svg class="dropdown-kind-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>`;
+    }
+    return `<svg class="dropdown-kind-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10.5" y1="5" x2="13.5" y2="5"/></svg>`;
+  }
 
   const DEVICE_LABEL_MAP = Object.fromEntries(DEVICE_PRESETS.map(p => [p.id, p.name]));
 
@@ -42,6 +52,7 @@
     },
     inspectorOpen: true,
     inspectorTab: ['tree', 'device', 'logs', 'network'].includes(paramTab) ? paramTab : 'tree',
+    deviceDropdownOpen: false,
     treeFilter: '',
     selectedNodeRef: null,
     hoveredNode: null, // { simId, node }
@@ -156,6 +167,7 @@
     btn.addEventListener('click', () => {
       const nextTab = btn.dataset.tab;
       if (state.inspectorTab === nextTab) return;
+      state.deviceDropdownOpen = false;
       state.inspectorTab = nextTab;
       $tabButtons.forEach(b => {
         const active = b === btn;
@@ -166,11 +178,55 @@
     });
   });
 
+  function closeDeviceDropdown(restoreFocus = false) {
+    if (!state.deviceDropdownOpen) return;
+    state.deviceDropdownOpen = false;
+    const $dd = document.getElementById('deviceDropdown');
+    const $trigger = document.getElementById('devicePresetTrigger');
+    if ($dd) $dd.classList.remove('open');
+    if ($trigger) {
+      $trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) $trigger.focus();
+    }
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!state.deviceDropdownOpen) return;
+    if (!e.target.closest || !e.target.closest('#deviceDropdown')) {
+      closeDeviceDropdown(false);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (!state.deviceDropdownOpen) return;
+    const $menu = document.getElementById('devicePresetMenu');
+    if (!$menu) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDeviceDropdown(true);
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const opts = Array.from($menu.querySelectorAll('.dropdown-option'));
+      if (!opts.length) return;
+      const curIdx = opts.indexOf(document.activeElement);
+      const selectedIdx = opts.findIndex(o => o.classList.contains('selected'));
+      const baseIdx = curIdx >= 0 ? curIdx : (selectedIdx >= 0 ? selectedIdx : 0);
+      const nextIdx = e.key === 'ArrowDown'
+        ? (baseIdx + 1) % opts.length
+        : (baseIdx - 1 + opts.length) % opts.length;
+      opts[nextIdx].focus();
+    }
+  });
+
   // =========================================================================
   // Keyboard Forwarding to Focused Simulator Text Field
   // =========================================================================
 
   window.addEventListener('keydown', (e) => {
+    if (state.deviceDropdownOpen) return;
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -973,6 +1029,30 @@
     const orientation = ds.orientation || (inferredLandscape ? 'landscape' : 'portrait');
     const isDuoOutside = ds.deviceId === 'iphone-duo-outside';
     const isDuoInside = ds.deviceId === 'iphone-duo-inside';
+    const activePreset = DEVICE_PRESETS.find(p => p.id === ds.deviceId) || DEVICE_PRESETS[1];
+    const isDropdownOpen = state.deviceDropdownOpen;
+
+    let prevGroup = null;
+    const presetOptionsHtml = DEVICE_PRESETS.map(p => {
+      const divider = prevGroup && prevGroup !== p.group ? `<div class="dropdown-divider" role="separator"></div>` : '';
+      prevGroup = p.group;
+      const isSelected = p.id === ds.deviceId;
+      return `${divider}<button
+        type="button"
+        class="dropdown-option ${isSelected ? 'selected' : ''}"
+        role="option"
+        aria-selected="${isSelected}"
+        data-device-id="${escapeHtml(p.id)}"
+      >
+        <span class="dropdown-option-left">
+          <span class="dropdown-check" aria-hidden="true">${isSelected
+            ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+            : ''}</span>
+          <span class="dropdown-option-label">${escapeHtml(p.name)}</span>
+        </span>
+        <span class="dropdown-dims mono">${escapeHtml(p.dims)}</span>
+      </button>`;
+    }).join('');
 
     $inspectorBody.innerHTML = `
       <div class="tab-panel ${animateClass}">
@@ -994,12 +1074,29 @@
           <div class="card-title">Hardware</div>
 
           <div class="field-stack">
-            <label for="devicePresetSelect" class="field-label">Device Model</label>
-            <select id="devicePresetSelect" class="select">
-              ${DEVICE_PRESETS.map(p => `
-                <option value="${p.id}" ${p.id === ds.deviceId ? 'selected' : ''}>${escapeHtml(p.name)}</option>
-              `).join('')}
-            </select>
+            <span id="deviceModelLabel" class="field-label">Device Model</span>
+            <div id="deviceDropdown" class="device-dropdown ${isDropdownOpen ? 'open' : ''}">
+              <button
+                id="devicePresetTrigger"
+                class="dropdown-trigger"
+                type="button"
+                aria-haspopup="listbox"
+                aria-labelledby="deviceModelLabel devicePresetTrigger"
+                aria-expanded="${isDropdownOpen}"
+              >
+                <span class="dropdown-trigger-left">
+                  ${deviceKindIcon(activePreset.kind)}
+                  <span class="dropdown-trigger-label">${escapeHtml(activePreset.name)}</span>
+                </span>
+                <span class="dropdown-trigger-right">
+                  <span class="dropdown-dims mono">${escapeHtml(activePreset.dims)}</span>
+                  <svg class="dropdown-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </span>
+              </button>
+              <div id="devicePresetMenu" class="dropdown-menu" role="listbox" aria-labelledby="deviceModelLabel">
+                ${presetOptionsHtml}
+              </div>
+            </div>
           </div>
 
           <div class="setting-row">
@@ -1072,9 +1169,38 @@
     document.getElementById('switchOffline').addEventListener('click', () => {
       sendAction(simId, { device: { _0: { setOffline: { _0: !ds.isOffline } } } });
     });
-    document.getElementById('devicePresetSelect').addEventListener('change', (e) => {
-      sendAction(simId, { device: { _0: { setDevice: { _0: e.target.value } } } });
-    });
+    const $dropdown = document.getElementById('deviceDropdown');
+    const $trigger = document.getElementById('devicePresetTrigger');
+    const $menu = document.getElementById('devicePresetMenu');
+    if ($dropdown && $trigger && $menu) {
+      $trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.deviceDropdownOpen = !state.deviceDropdownOpen;
+        $dropdown.classList.toggle('open', state.deviceDropdownOpen);
+        $trigger.setAttribute('aria-expanded', String(state.deviceDropdownOpen));
+      });
+      $trigger.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+          if (!state.deviceDropdownOpen) {
+            e.preventDefault();
+            state.deviceDropdownOpen = true;
+            $dropdown.classList.add('open');
+            $trigger.setAttribute('aria-expanded', 'true');
+            const selectedOpt = $menu.querySelector('.dropdown-option.selected') || $menu.querySelector('.dropdown-option');
+            if (selectedOpt) selectedOpt.focus();
+          }
+        }
+      });
+      $menu.querySelectorAll('.dropdown-option').forEach(opt => {
+        opt.addEventListener('click', () => {
+          const nextId = opt.dataset.deviceId;
+          closeDeviceDropdown(false);
+          if (nextId && nextId !== ds.deviceId) {
+            sendAction(simId, { device: { _0: { setDevice: { _0: nextId } } } });
+          }
+        });
+      });
+    }
     document.getElementById('btnOrientPortrait').addEventListener('click', () => {
       sendAction(simId, { device: { _0: { setOrientation: { _0: 'portrait' } } } });
     });
