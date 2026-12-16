@@ -1,9 +1,6 @@
 import CPikiRaster
 import Foundation
 import PikiProtocol
-#if canImport(AppKit)
-import AppKit
-#endif
 
 /// High-quality software 2D rasterizer that renders a `DisplayList` into an RGBA8888 buffer or Retina PNG.
 public struct PikiRasterizer: Sendable {
@@ -1369,7 +1366,6 @@ private struct RasterCanvas {
         let lower = stripped.lowercased()
         let color = tintColor ?? PikiColor(r: 0.55, g: 0.55, b: 0.6, a: 1.0)
 
-        #if canImport(AppKit)
         let pointSize = max(10.0, min(rect.width, rect.height) * 0.86)
         if let native = NativeSFSymbolCache.shared.render(symbolName: stripped, pointSize: pointSize, scale: scale) {
             native.rgba.withUnsafeBufferPointer { buf in
@@ -1386,7 +1382,6 @@ private struct RasterCanvas {
             }
             return
         }
-        #endif
 
         if let svg = Self.builtInSFSymbolSVG(for: lower) {
             let asset = LoadedSVGAsset(data: Data(svg.utf8), renderingIntent: .template)
@@ -2020,7 +2015,6 @@ private final class AssetResourceCache: @unchecked Sendable {
     }
 }
 
-#if canImport(AppKit)
 private final class NativeSFSymbolCache: @unchecked Sendable {
     static let shared = NativeSFSymbolCache()
 
@@ -2046,42 +2040,24 @@ private final class NativeSFSymbolCache: @unchecked Sendable {
         }
         lock.unlock()
 
-        let rendered: CachedGlyph? = {
-            let cfg = NSImage.SymbolConfiguration(pointSize: CGFloat(bucketPt), weight: .regular)
-            guard let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else {
-                return nil
-            }
-            let img = base.withSymbolConfiguration(cfg) ?? base
-            let sz = img.size
-            guard sz.width > 0.5, sz.height > 0.5 else { return nil }
+        var outW: Int32 = 0
+        var outH: Int32 = 0
+        let rawPtr: UnsafeMutablePointer<UInt8>? = symbolName.withCString { cstr in
+            piki_render_system_symbol_rgba(cstr, bucketPt, bucketScale, &outW, &outH)
+        }
 
-            let pxW = max(1, Int(ceil(Double(sz.width) * bucketScale)))
-            let pxH = max(1, Int(ceil(Double(sz.height) * bucketScale)))
-            var proposed = CGRect(origin: .zero, size: CGSize(width: pxW, height: pxH))
-            guard let cg = img.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else {
-                return nil
+        let rendered: CachedGlyph?
+        if let ptr = rawPtr, outW > 0, outH > 0 {
+            let count = Int(outW) * Int(outH) * 4
+            let rgba = Array(UnsafeBufferPointer(start: ptr, count: count))
+            piki_free(ptr)
+            rendered = CachedGlyph(width: Int(outW), height: Int(outH), rgba: rgba)
+        } else {
+            if let ptr = rawPtr {
+                piki_free(ptr)
             }
-
-            let outW = cg.width
-            let outH = cg.height
-            guard outW > 0, outH > 0 else { return nil }
-
-            var rgba = [UInt8](repeating: 0, count: outW * outH * 4)
-            let cs = CGColorSpaceCreateDeviceRGB()
-            guard let ctx = CGContext(
-                data: &rgba,
-                width: outW,
-                height: outH,
-                bitsPerComponent: 8,
-                bytesPerRow: outW * 4,
-                space: cs,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else {
-                return nil
-            }
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: outW, height: outH))
-            return CachedGlyph(width: outW, height: outH, rgba: rgba)
-        }()
+            rendered = nil
+        }
 
         lock.lock()
         cache[key] = rendered
@@ -2089,4 +2065,3 @@ private final class NativeSFSymbolCache: @unchecked Sendable {
         return rendered
     }
 }
-#endif

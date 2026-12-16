@@ -69,6 +69,16 @@ uint8_t *piki_font_render_glyph(
     int *out_yoff
 );
 
+// Renders a native macOS SF Symbol to RGBA8888 via dynamic AppKit/CoreGraphics bridge
+// (returns NULL on non-Apple platforms or unknown symbol names; caller frees with piki_free).
+uint8_t *piki_render_system_symbol_rgba(
+    const char *symbol_name,
+    double point_size,
+    double scale,
+    int *out_w,
+    int *out_h
+);
+
 #ifdef __cplusplus
 }
 #endif

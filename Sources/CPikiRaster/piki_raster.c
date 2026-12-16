@@ -210,3 +210,177 @@ uint8_t *piki_font_render_glyph(
     );
     return (uint8_t *)bitmap;
 }
+
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <math.h>
+#include <pthread.h>
+
+typedef struct { double width; double height; } PikiCGSize;
+typedef struct { double x; double y; double width; double height; } PikiCGRect;
+
+typedef void *(*fn_objc_getClass)(const char *);
+typedef void *(*fn_sel_registerName)(const char *);
+typedef void *(*fn_objc_autoreleasePoolPush)(void);
+typedef void (*fn_objc_autoreleasePoolPop)(void *);
+
+typedef void *(*fn_msg_id_cstr)(void *, void *, const char *);
+typedef void *(*fn_msg_id_id_id)(void *, void *, void *, void *);
+typedef void *(*fn_msg_id_id)(void *, void *, void *);
+typedef void *(*fn_msg_id_dd)(void *, void *, double, double);
+typedef PikiCGSize (*fn_msg_size)(void *, void *);
+typedef void *(*fn_msg_cgimage)(void *, void *, PikiCGRect *, void *, void *);
+
+typedef void *(*fn_CGColorSpaceCreateDeviceRGB)(void);
+typedef void (*fn_CGColorSpaceRelease)(void *);
+typedef void *(*fn_CGBitmapContextCreate)(void *, size_t, size_t, size_t, size_t, void *, uint32_t);
+typedef void (*fn_CGContextDrawImage)(void *, PikiCGRect, void *);
+typedef void (*fn_CGContextRelease)(void *);
+typedef size_t (*fn_CGImageGetDim)(void *);
+
+static pthread_once_t g_sf_once = PTHREAD_ONCE_INIT;
+static int g_sf_ready = 0;
+
+static fn_objc_getClass p_objc_getClass = NULL;
+static fn_sel_registerName p_sel_registerName = NULL;
+static fn_objc_autoreleasePoolPush p_pool_push = NULL;
+static fn_objc_autoreleasePoolPop p_pool_pop = NULL;
+static void *p_objc_msgSend = NULL;
+
+static fn_CGColorSpaceCreateDeviceRGB p_CGColorSpaceCreateDeviceRGB = NULL;
+static fn_CGColorSpaceRelease p_CGColorSpaceRelease = NULL;
+static fn_CGBitmapContextCreate p_CGBitmapContextCreate = NULL;
+static fn_CGContextDrawImage p_CGContextDrawImage = NULL;
+static fn_CGContextRelease p_CGContextRelease = NULL;
+static fn_CGImageGetDim p_CGImageGetWidth = NULL;
+static fn_CGImageGetDim p_CGImageGetHeight = NULL;
+
+static void *cls_NSString = NULL;
+static void *cls_NSImage = NULL;
+static void *cls_NSImageSymbolConfiguration = NULL;
+
+static void *sel_stringWithUTF8String = NULL;
+static void *sel_imageWithSystemSymbolName = NULL;
+static void *sel_configurationWithPointSize = NULL;
+static void *sel_imageWithSymbolConfiguration = NULL;
+static void *sel_size = NULL;
+static void *sel_CGImageForProposedRect = NULL;
+
+static void piki_init_sf_bridge(void) {
+    void *objc_lib = dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY | RTLD_LOCAL);
+    void *appkit_lib = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY | RTLD_LOCAL);
+    void *cg_lib = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_LOCAL);
+    if (!objc_lib || !appkit_lib || !cg_lib) return;
+
+    p_objc_getClass = (fn_objc_getClass)dlsym(objc_lib, "objc_getClass");
+    p_sel_registerName = (fn_sel_registerName)dlsym(objc_lib, "sel_registerName");
+    p_pool_push = (fn_objc_autoreleasePoolPush)dlsym(objc_lib, "objc_autoreleasePoolPush");
+    p_pool_pop = (fn_objc_autoreleasePoolPop)dlsym(objc_lib, "objc_autoreleasePoolPop");
+    p_objc_msgSend = dlsym(objc_lib, "objc_msgSend");
+
+    p_CGColorSpaceCreateDeviceRGB = (fn_CGColorSpaceCreateDeviceRGB)dlsym(cg_lib, "CGColorSpaceCreateDeviceRGB");
+    p_CGColorSpaceRelease = (fn_CGColorSpaceRelease)dlsym(cg_lib, "CGColorSpaceRelease");
+    p_CGBitmapContextCreate = (fn_CGBitmapContextCreate)dlsym(cg_lib, "CGBitmapContextCreate");
+    p_CGContextDrawImage = (fn_CGContextDrawImage)dlsym(cg_lib, "CGContextDrawImage");
+    p_CGContextRelease = (fn_CGContextRelease)dlsym(cg_lib, "CGContextRelease");
+    p_CGImageGetWidth = (fn_CGImageGetDim)dlsym(cg_lib, "CGImageGetWidth");
+    p_CGImageGetHeight = (fn_CGImageGetDim)dlsym(cg_lib, "CGImageGetHeight");
+
+    if (!p_objc_getClass || !p_sel_registerName || !p_pool_push || !p_pool_pop || !p_objc_msgSend ||
+        !p_CGColorSpaceCreateDeviceRGB || !p_CGColorSpaceRelease || !p_CGBitmapContextCreate ||
+        !p_CGContextDrawImage || !p_CGContextRelease || !p_CGImageGetWidth || !p_CGImageGetHeight) {
+        return;
+    }
+
+    cls_NSString = p_objc_getClass("NSString");
+    cls_NSImage = p_objc_getClass("NSImage");
+    cls_NSImageSymbolConfiguration = p_objc_getClass("NSImageSymbolConfiguration");
+    if (!cls_NSString || !cls_NSImage || !cls_NSImageSymbolConfiguration) return;
+
+    sel_stringWithUTF8String = p_sel_registerName("stringWithUTF8String:");
+    sel_imageWithSystemSymbolName = p_sel_registerName("imageWithSystemSymbolName:accessibilityDescription:");
+    sel_configurationWithPointSize = p_sel_registerName("configurationWithPointSize:weight:");
+    sel_imageWithSymbolConfiguration = p_sel_registerName("imageWithSymbolConfiguration:");
+    sel_size = p_sel_registerName("size");
+    sel_CGImageForProposedRect = p_sel_registerName("CGImageForProposedRect:context:hints:");
+    g_sf_ready = 1;
+}
+
+uint8_t *piki_render_system_symbol_rgba(
+    const char *symbol_name,
+    double point_size,
+    double scale,
+    int *out_w,
+    int *out_h
+) {
+    if (!symbol_name || symbol_name[0] == '\0' || !out_w || !out_h) return NULL;
+    pthread_once(&g_sf_once, piki_init_sf_bridge);
+    if (!g_sf_ready) return NULL;
+
+    void *pool = p_pool_push();
+    uint8_t *result = NULL;
+
+    void *ns_name = ((fn_msg_id_cstr)p_objc_msgSend)(cls_NSString, sel_stringWithUTF8String, symbol_name);
+    if (ns_name) {
+        void *base_img = ((fn_msg_id_id_id)p_objc_msgSend)(cls_NSImage, sel_imageWithSystemSymbolName, ns_name, NULL);
+        if (base_img) {
+            void *cfg = ((fn_msg_id_dd)p_objc_msgSend)(cls_NSImageSymbolConfiguration, sel_configurationWithPointSize, point_size, 0.0);
+            void *img = cfg ? ((fn_msg_id_id)p_objc_msgSend)(base_img, sel_imageWithSymbolConfiguration, cfg) : base_img;
+            if (!img) img = base_img;
+
+            PikiCGSize sz = ((fn_msg_size)p_objc_msgSend)(img, sel_size);
+            if (sz.width > 0.5 && sz.height > 0.5) {
+                double px_w = ceil(sz.width * scale);
+                double px_h = ceil(sz.height * scale);
+                PikiCGRect proposed = { 0.0, 0.0, px_w > 1.0 ? px_w : 1.0, px_h > 1.0 ? px_h : 1.0 };
+                void *cg = ((fn_msg_cgimage)p_objc_msgSend)(img, sel_CGImageForProposedRect, &proposed, NULL, NULL);
+                if (cg) {
+                    size_t w = p_CGImageGetWidth(cg);
+                    size_t h = p_CGImageGetHeight(cg);
+                    if (w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+                        uint8_t *buf = (uint8_t *)calloc(w * h, 4);
+                        if (buf) {
+                            void *cs = p_CGColorSpaceCreateDeviceRGB();
+                            if (cs) {
+                                /* kCGImageAlphaPremultipliedLast == 1 */
+                                void *ctx = p_CGBitmapContextCreate(buf, w, h, 8, w * 4, cs, 1u);
+                                if (ctx) {
+                                    PikiCGRect draw_rect = { 0.0, 0.0, (double)w, (double)h };
+                                    p_CGContextDrawImage(ctx, draw_rect, cg);
+                                    p_CGContextRelease(ctx);
+                                    *out_w = (int)w;
+                                    *out_h = (int)h;
+                                    result = buf;
+                                } else {
+                                    free(buf);
+                                }
+                                p_CGColorSpaceRelease(cs);
+                            } else {
+                                free(buf);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    p_pool_pop(pool);
+    return result;
+}
+#else
+uint8_t *piki_render_system_symbol_rgba(
+    const char *symbol_name,
+    double point_size,
+    double scale,
+    int *out_w,
+    int *out_h
+) {
+    (void)symbol_name;
+    (void)point_size;
+    (void)scale;
+    (void)out_w;
+    (void)out_h;
+    return NULL;
+}
+#endif
