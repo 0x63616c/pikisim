@@ -282,7 +282,8 @@ public struct Image: View, Sendable, _PikiRenderable {
             )
         )
         if systemName != nil {
-            node.symbolFontSize = context.inheritedFont.size
+            let scaleMul = context.inheritedImageScale ?? (context.inToolbar ? 1.18 : 1.0)
+            node.symbolFontSize = context.inheritedFont.size * scaleMul
         }
         return node
     }

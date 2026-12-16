@@ -220,6 +220,7 @@ public final class RenderContext: @unchecked Sendable {
     public var inheritedTextFieldRounded: Bool
     public var inheritedLabelStyle: PikiLabelStyleMode
     public var inheritedTintColor: PikiColor?
+    public var inheritedImageScale: Double? = nil
 
     // Collected during a render pass
     public var presentations: [PikiPresentationSpec] = []

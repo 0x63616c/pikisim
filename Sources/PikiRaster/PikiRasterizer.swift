@@ -10,6 +10,11 @@ public struct PikiRasterizer: Sendable {
         self.resourceDirs = resourceDirs
     }
 
+    /// Returns the intrinsic point size of a native SF Symbol on macOS (or `nil` on Linux / unknown symbols).
+    public static func measureSystemSymbol(named symbolName: String, pointSize: Double) -> PikiSize? {
+        NativeSFSymbolCache.shared.measure(symbolName: symbolName, pointSize: pointSize)
+    }
+
     public func renderPNG(
         displayList: DisplayList,
         scaleOverride: Double? = nil
@@ -2026,6 +2031,35 @@ private final class NativeSFSymbolCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var cache: [String: CachedGlyph?] = [:]
+    private var sizeCache: [String: PikiSize?] = [:]
+
+    func measure(symbolName: String, pointSize: Double) -> PikiSize? {
+        let stripped = symbolName.hasPrefix("sf:") ? String(symbolName.dropFirst(3)) : symbolName
+        guard !stripped.isEmpty else { return nil }
+        let clampedPt = max(8.0, min(128.0, (pointSize * 2.0).rounded() / 2.0))
+        let key = "\(stripped)|\(clampedPt)"
+
+        lock.lock()
+        if let existing = sizeCache[key] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
+        var outW: Double = 0
+        var outH: Double = 0
+        let ok = stripped.withCString { cstr in
+            piki_measure_system_symbol(cstr, clampedPt, &outW, &outH)
+        }
+        let measured: PikiSize? = (ok != 0 && outW > 0.5 && outH > 0.5)
+            ? PikiSize(width: outW, height: outH)
+            : nil
+
+        lock.lock()
+        sizeCache[key] = measured
+        lock.unlock()
+        return measured
+    }
 
     func render(symbolName: String, pointSize: Double, scale: Double) -> CachedGlyph? {
         guard !symbolName.isEmpty else { return nil }

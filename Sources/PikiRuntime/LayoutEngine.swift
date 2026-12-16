@@ -504,8 +504,12 @@ public final class LayoutEngine: @unchecked Sendable {
                 }
             } else if let intrinsic {
                 return intrinsic
-            } else if systemName != nil {
-                let sym = max(12.0, (node.symbolFontSize ?? 17.0) * 1.294)
+            } else if let symName = systemName {
+                let pt = node.symbolFontSize ?? 17.0
+                if let nativeSize = PikiRasterizer.measureSystemSymbol(named: symName, pointSize: pt) {
+                    return nativeSize
+                }
+                let sym = max(12.0, pt * 1.24)
                 return PikiSize(width: sym, height: sym)
             } else {
                 let w = finiteW.map { min(120, $0) } ?? 120

@@ -964,6 +964,14 @@ public final class PikiViewerServer: @unchecked Sendable {
             }
         }
 
+        // For foldable iPhone Duo, set the hinge angle to match Outside (closed) or Inside (open)
+        if let pikiId = req.pikiDeviceId?.lowercased(),
+           (pikiId == "iphone-duo-outside" || pikiId == "iphone-duo-inside"),
+           let axePath = Self.resolveAXeExecutablePath() {
+            let posture = (pikiId == "iphone-duo-inside") ? "open" : "closed"
+            _ = runProcessCapture(axePath, args: ["hinge", "set", posture, "--udid", udid])
+        }
+
         lock.lock()
         selectedAppleSimUDID = udid
         lock.unlock()
@@ -1001,28 +1009,27 @@ public final class PikiViewerServer: @unchecked Sendable {
             .appendingPathComponent("piki-ios-ref-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(atPath: tmpPath) }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        proc.arguments = ["simctl", "io", target, "screenshot", "--type=png", tmpPath]
-        let errPipe = Pipe()
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = errPipe
-        do {
-            try proc.run()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard proc.terminationStatus == 0,
-                  let pngData = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
-                  !pngData.isEmpty
-            else {
-                let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    ?? "No booted iOS Simulator found."
-                return .error(409, "Conflict", message: errMsg.isEmpty ? "No booted iOS Simulator found. Boot a simulator in Xcode first." : errMsg)
-            }
+        let simctlRes = runProcessCapture("/usr/bin/xcrun", args: ["simctl", "io", target, "screenshot", "--type=png", tmpPath])
+        if simctlRes.status == 0,
+           let pngData = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
+           !pngData.isEmpty {
             return .png(pngData, filename: "ios-simulator-ref.png")
-        } catch {
-            return .error(500, "Internal Server Error", message: error.localizedDescription)
         }
+
+        // Multi-display simulators (such as iPhone Duo) require choosing the active display;
+        // AXe automatically resolves and captures the currently active panel.
+        if let axePath = Self.resolveAXeExecutablePath() {
+            let axeRes = runProcessCapture(axePath, args: ["screenshot", "--udid", target, "--output", tmpPath])
+            if axeRes.status == 0,
+               let pngData = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
+               !pngData.isEmpty {
+                return .png(pngData, filename: "ios-simulator-ref.png")
+            }
+        }
+
+        let errMsg = String(data: simctlRes.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? "No booted iOS Simulator found."
+        return .error(409, "Conflict", message: errMsg.isEmpty ? "No booted iOS Simulator found. Boot a simulator in Xcode first." : errMsg)
         #else
         return .error(501, "Not Implemented", message: "Capturing from Apple iOS Simulator requires macOS with Xcode installed.")
         #endif

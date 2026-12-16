@@ -79,6 +79,15 @@ uint8_t *piki_render_system_symbol_rgba(
     int *out_h
 );
 
+// Measures a native macOS SF Symbol's intrinsic point size for a given point_size
+// (returns 1 on success, 0 on non-Apple platforms or unknown symbol names).
+int piki_measure_system_symbol(
+    const char *symbol_name,
+    double point_size,
+    double *out_w,
+    double *out_h
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1361,12 +1361,18 @@
     if ($btnDuoOutside) {
       $btnDuoOutside.addEventListener('click', () => {
         sendAction(simId, { device: { _0: { setDevice: { _0: 'iphone-duo-outside' } } } });
+        if (state.viewMode === 'compare' && state.compare.syncDevice) {
+          switchIOSSimulatorToDevice('iphone-duo-outside', { appearance: ds.colorScheme || 'dark' });
+        }
       });
     }
     const $btnDuoInside = document.getElementById('btnDuoInside');
     if ($btnDuoInside) {
       $btnDuoInside.addEventListener('click', () => {
         sendAction(simId, { device: { _0: { setDevice: { _0: 'iphone-duo-inside' } } } });
+        if (state.viewMode === 'compare' && state.compare.syncDevice) {
+          switchIOSSimulatorToDevice('iphone-duo-inside', { appearance: ds.colorScheme || 'dark' });
+        }
       });
     }
     document.getElementById('btnDeviceBack').addEventListener('click', () => {

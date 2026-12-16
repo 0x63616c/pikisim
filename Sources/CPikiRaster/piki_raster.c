@@ -368,6 +368,39 @@ uint8_t *piki_render_system_symbol_rgba(
     p_pool_pop(pool);
     return result;
 }
+
+int piki_measure_system_symbol(
+    const char *symbol_name,
+    double point_size,
+    double *out_w,
+    double *out_h
+) {
+    if (!symbol_name || symbol_name[0] == '\0' || !out_w || !out_h) return 0;
+    pthread_once(&g_sf_once, piki_init_sf_bridge);
+    if (!g_sf_ready) return 0;
+
+    void *pool = p_pool_push();
+    int ok = 0;
+
+    void *ns_name = ((fn_msg_id_cstr)p_objc_msgSend)(cls_NSString, sel_stringWithUTF8String, symbol_name);
+    if (ns_name) {
+        void *base_img = ((fn_msg_id_id_id)p_objc_msgSend)(cls_NSImage, sel_imageWithSystemSymbolName, ns_name, NULL);
+        if (base_img) {
+            void *cfg = ((fn_msg_id_dd)p_objc_msgSend)(cls_NSImageSymbolConfiguration, sel_configurationWithPointSize, point_size, 0.0);
+            void *img = cfg ? ((fn_msg_id_id)p_objc_msgSend)(base_img, sel_imageWithSymbolConfiguration, cfg) : base_img;
+            if (!img) img = base_img;
+            PikiCGSize sz = ((fn_msg_size)p_objc_msgSend)(img, sel_size);
+            if (sz.width > 0.5 && sz.height > 0.5) {
+                *out_w = sz.width;
+                *out_h = sz.height;
+                ok = 1;
+            }
+        }
+    }
+
+    p_pool_pop(pool);
+    return ok;
+}
 #else
 uint8_t *piki_render_system_symbol_rgba(
     const char *symbol_name,
@@ -382,5 +415,18 @@ uint8_t *piki_render_system_symbol_rgba(
     (void)out_w;
     (void)out_h;
     return NULL;
+}
+
+int piki_measure_system_symbol(
+    const char *symbol_name,
+    double point_size,
+    double *out_w,
+    double *out_h
+) {
+    (void)symbol_name;
+    (void)point_size;
+    (void)out_w;
+    (void)out_h;
+    return 0;
 }
 #endif

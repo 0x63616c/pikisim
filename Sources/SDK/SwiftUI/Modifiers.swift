@@ -563,7 +563,21 @@ public extension View {
     }
     func allowsHitTesting(_ enabled: Bool) -> some View { self }
     func focusable(_ isFocusable: Bool = true) -> some View { self }
-    func imageScale(_ scale: Image.Scale) -> some View { self }
+    func imageScale(_ scale: Image.Scale) -> some View {
+        let multiplier: Double
+        switch scale {
+        case .small: multiplier = 0.78
+        case .medium: multiplier = 1.0
+        case .large: multiplier = 1.22
+        }
+        return _PikiModifierView(content: self) { context, _, renderChild in
+            let prev = context.inheritedImageScale
+            context.inheritedImageScale = multiplier
+            let child = renderChild()
+            context.inheritedImageScale = prev
+            return child
+        }
+    }
     func dynamicTypeSize(_ size: DynamicTypeSize) -> some View {
         environment(\.dynamicTypeSize, size)
     }
