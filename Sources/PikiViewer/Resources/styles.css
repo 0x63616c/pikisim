@@ -2085,6 +2085,7 @@ a {
 }
 
 .compare-frame-box {
+  box-sizing: content-box;
   position: relative;
   overflow: hidden;
   border-radius: 36px;

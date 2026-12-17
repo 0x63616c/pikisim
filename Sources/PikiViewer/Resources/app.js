@@ -1759,9 +1759,13 @@
 
   function forwardCompareTap({ simId, device, clientX, clientY, boxEl, side }) {
     const rect = boxEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const relY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const innerW = boxEl.clientWidth || rect.width;
+    const innerH = boxEl.clientHeight || rect.height;
+    if (!innerW || !innerH) return;
+    const innerLeft = rect.left + (boxEl.clientLeft || 0);
+    const innerTop = rect.top + (boxEl.clientTop || 0);
+    const relX = Math.max(0, Math.min(1, (clientX - innerLeft) / innerW));
+    const relY = Math.max(0, Math.min(1, (clientY - innerTop) / innerH));
     const ptX = Math.round(relX * device.width * 10) / 10;
     const ptY = Math.round(relY * device.height * 10) / 10;
     const pctX = relX * 100;
@@ -2039,7 +2043,7 @@
     const scale = Math.min(maxH / device.height, maxW / device.width, 0.85);
     const frameW = Math.round(device.width * scale);
     const frameH = Math.round(device.height * scale);
-    const radius = Math.max(12, Math.round((device.cornerRadius || 48) * scale));
+    const radius = Math.max(12, Math.round((device.cornerRadius || 48) * scale)) + 8;
     const hasRef = Boolean(state.compare.refDataUrl);
 
     // Match reference box aspect ratio in side-by-side when iOS Sim & Piki have different form factors

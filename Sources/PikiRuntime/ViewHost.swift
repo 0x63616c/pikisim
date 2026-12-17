@@ -2421,13 +2421,14 @@ public final class ViewHost: @unchecked Sendable {
             }
         }
 
-        // Home Indicator pill
+        // Home Indicator pill (subtle resting opacity matching iOS 26/27)
         if device.safeArea.bottom > 0 {
             let pillW: Double = device.width >= 600 ? 200 : 134
             let pillH: Double = 5
+            let pillAlpha: Double = colorScheme == .dark ? 0.20 : 0.25
             commands.append(.fillRect(
                 rect: PikiRect(x: (device.width - pillW) / 2, y: device.height - 13, width: pillW, height: pillH),
-                color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: 0.85),
+                color: PikiColor(r: fg.r, g: fg.g, b: fg.b, a: pillAlpha),
                 cornerRadius: pillH / 2
             ))
         }
